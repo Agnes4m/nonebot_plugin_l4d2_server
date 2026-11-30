@@ -1,119 +1,159 @@
-"""A2S 历史查询命令。
+"""A2S 历史查询命令（均为整组维度）。
 
-- ``l4热力图 [组] <id或ip> [天数]``：按周几 × 小时网格展示平均在线人数。
-  数据来源 ``services.history`` 的 SQLite。
+- ``l4热力图 <组> [天数]``：按周几 × 小时网格展示整组在线总人数。
+- ``l4趋势 <组> [天数]``：把整组在线总人数画成折线图，看出「几点人多」
+  以及某天是否异常。数据来源 ``services.history`` 的 SQLite。
+- ``l4热门地图 [组] [天数]``：按地图统计组内的使用热度排行。
 """
 
 from __future__ import annotations
 
-from typing import Optional
-
 from nonebot.adapters import Message
 from nonebot.params import CommandArg
-from nonebot.permission import SUPERUSER
 from nonebot.plugin import on_command
 from nonebot_plugin_alconna import UniMessage
 
 from ..registry import registry
+from ..render.chart import render_heatmap_chart, render_trend_chart
 from ..services import history
 from ..services.errors import L4Error, L4InvalidInputError, L4NotFoundError
 
+# 三个历史查询都是只读的，和 l4find 一样不设权限门槛。
 l4_heatmap = on_command(
     "l4热力图",
     aliases={"l4_heatmap", "l4heatmap"},
-    permission=SUPERUSER,
+)
+l4_trend = on_command(
+    "l4趋势",
+    aliases={"l4_trend", "l4trend", "l4趋势图"},
+)
+l4_top_maps = on_command(
+    "l4热门地图",
+    aliases={"l4_topmaps", "l4topmaps", "l4地图排行"},
 )
 
-_WEEKDAY = ["一", "二", "三", "四", "五", "六", "日"]
-_BLOCKS = "▁▂▃▄▅▆▇█"
 
-
-def _bar(value: float, vmax: float, width: int = 8) -> str:
-    """把数值映射成 8 个 unicode 块字符组成的条；max=0 时返回空白。"""
-    if vmax <= 0 or value <= 0:
-        return _BLOCKS[0] * width
-    idx = min(int(value / vmax * (len(_BLOCKS) - 1) + 0.5), len(_BLOCKS) - 1)
-    return _BLOCKS[idx] * width
-
-
-def _format_heatmap(
-    name: str,
-    cells: list[tuple[int, int, float, int]],
-) -> str:
-    """``cells`` 长度固定 168（7*24）；输出 7 行 ASCII 条形。"""
-    vmax = max((avg for _, _, avg, _ in cells if avg > 0), default=1.0)
-    lines = [f"【{name}】最近 7 天 × 24 小时平均在线人数（max={vmax:.1f}）："]
-    # 头部：0-23 时
-    lines.append("      " + "".join(f"{h:>2d}" for h in range(0, 24, 2)))
-    for wd in range(7):
-        row_label = f"周{_WEEKDAY[wd]}"
-        # 12 个 2h 单元格（0-23）
-        bar = ""
-        for h in range(0, 24, 2):
-            # 用 2h 平均：[(h, h+1) 各取一行加权]
-            avg = (cells[wd * 24 + h][2] + cells[wd * 24 + h + 1][2]) / 2
-            bar += _bar(avg, vmax, width=2)
-        # 把后缀补一行注释
-        line = f"{row_label}  {bar}"
-        lines.append(line)
-    lines.append("")
-    lines.append("样本数（避免误导：<3 样本的格子置 0）：")
-    for wd in range(7):
-        sample_count = sum(c[3] for c in cells[wd * 24 : (wd + 1) * 24])
-        if sample_count == 0:
-            continue
-        lines.append(f"  周{_WEEKDAY[wd]}: {sample_count}")
-    return "\n".join(lines)
-
-
-def _resolve_target(args: Message) -> tuple[str, str, int]:
-    """返回 ``(组名, id/ip, 天数)``；参数不对抛 ``L4InvalidInputError``。"""
+def _resolve_group(
+    args: Message,
+    command: str = "l4热力图",
+) -> tuple[str, list[tuple[str, int]], int]:
+    """返回 ``(组名, 组内 (host,port) 列表, 天数)``；参数不对抛 ``L4Error``。"""
     text = args.extract_plain_text().strip()
     parts = text.split()
-    if len(parts) < 2:
-        raise L4InvalidInputError("用法：l4热力图 <组名> <id或ip> [天数]")
+    if not parts:
+        raise L4InvalidInputError(f"用法：{command} <组名> [天数]")
     tag = parts[0]
-    identifier = parts[1]
+    servers = registry.get(tag)
+    if not servers:
+        raise L4NotFoundError(f"组「{tag}」不存在或为空")
+    host_pairs = [
+        (str(entry["host"]), int(entry["port"]))
+        for entry in servers
+        if entry.get("host") and entry.get("port") and int(entry["port"]) > 0
+    ]
+    if not host_pairs:
+        raise L4NotFoundError(f"组「{tag}」里没有可用的服务器")
+
     days = 7
-    if len(parts) >= 3:
+    if len(parts) >= 2:
         try:
-            days = int(parts[2])
+            days = int(parts[1])
         except ValueError as exc:
-            raise L4InvalidInputError(f"无效的天数：{parts[2]}") from exc
+            raise L4InvalidInputError(f"无效的天数：{parts[1]}") from exc
         if days < 1 or days > 30:
             raise L4InvalidInputError("天数应在 1-30 之间")
-    return tag, identifier, days
+    return tag, host_pairs, days
 
 
 @l4_heatmap.handle()
 async def _(args: Message = CommandArg()) -> None:
     try:
-        tag, identifier, days = _resolve_target(args)
-        servers = registry.get(tag)
-        if not servers:
-            raise L4NotFoundError(f"组「{tag}」不存在或为空")
-        target_entry: Optional[dict] = None
-        for entry in servers:
-            if str(entry.get("id")) == identifier:
-                target_entry = entry
-                break
-        if target_entry is None:
-            for entry in servers:
-                if entry.get("ip") == identifier:
-                    target_entry = entry
-                    break
-        if target_entry is None:
-            raise L4NotFoundError(f"未找到 {tag} 中的 {identifier}")
-
-        host = target_entry.get("host") or ""
-        port = target_entry.get("port")
-        if not host or not port or port == -1:
-            raise L4InvalidInputError(f"{tag}{target_entry.get('id')} 没有 host/port")
-
-        cells = history.heatmap(host, int(port), days=days)
-        display_name = f"{tag}{target_entry.get('id')} {target_entry.get('ip')}"
+        tag, host_pairs, days = _resolve_group(args)
     except L4Error as exc:
         await UniMessage.text(str(exc)).finish()
         return
 
-    await UniMessage.text(_format_heatmap(display_name, cells)).finish()
+    cells = history.group_heatmap(host_pairs, days=days)
+    pic = render_heatmap_chart(
+        f"{tag}组在线热力图（{len(host_pairs)} 台）",
+        cells,
+        days=days,
+    )
+    await UniMessage.image(raw=pic).finish()
+
+
+@l4_trend.handle()
+async def _(args: Message = CommandArg()) -> None:
+    try:
+        tag, host_pairs, days = _resolve_group(args, "l4趋势")
+    except L4Error as exc:
+        await UniMessage.text(str(exc)).finish()
+        return
+
+    points = history.group_series(host_pairs, days=days)
+    if not points:
+        await UniMessage.text(
+            f"{tag}组最近 {days} 天没有在线记录。\n"
+            "趋势图需要 A2S 历史巡检采到样本（L4_HISTORY_INTERVAL / "
+            "L4_HISTORY_HOT_INTERVAL），刚部署或服务器长期离线时会是空的。",
+        ).finish()
+        return
+
+    pic = render_trend_chart(
+        f"{tag}组在线人数趋势（{len(host_pairs)} 台）",
+        points,
+        days=days,
+    )
+    await UniMessage.image(raw=pic).finish()
+
+
+@l4_top_maps.handle()
+async def _(args: Message = CommandArg()) -> None:
+    text = args.extract_plain_text().strip()
+    parts = text.split()
+    tag = parts[0] if parts else ""
+    days = 7
+    if len(parts) >= 2:
+        try:
+            days = int(parts[1])
+        except ValueError:
+            await UniMessage.text(f"无效的天数：{parts[1]}").finish()
+            return
+        if days < 1 or days > 90:
+            await UniMessage.text("天数应在 1-90 之间").finish()
+            return
+
+    if not tag:
+        # 不传组名时统计全部组，但要在提示里说清楚统计范围
+        host_pairs: list[tuple[str, int]] = []
+        for group in registry.group_names:
+            for entry in registry.get(group) or []:
+                host, port = entry.get("host"), entry.get("port")
+                if host and port and int(port) > 0:
+                    host_pairs.append((host, int(port)))
+        scope = "全部组"
+    else:
+        servers = registry.get(tag)
+        if not servers:
+            await UniMessage.text(f"组「{tag}」不存在或为空").finish()
+            return
+        host_pairs = [
+            (entry["host"], int(entry["port"]))
+            for entry in servers
+            if entry.get("host") and entry.get("port") and int(entry["port"]) > 0
+        ]
+        scope = f"组「{tag}」"
+
+    rows = history.top_maps(host_pairs, days=days, limit=10)
+    if not rows:
+        await UniMessage.text(
+            f"{scope} 最近 {days} 天没有地图记录（需要 A2S 历史巡检采到在线样本）",
+        ).finish()
+        return
+
+    lines = [f"{scope} 最近 {days} 天地图热度（按使用服务器数）："]
+    for i, (map_name, servers_n, samples, avg) in enumerate(rows, start=1):
+        lines.append(
+            f"{i}. {map_name}  {servers_n} 台 / {samples} 样本 / 均 {avg:.1f} 人",
+        )
+    await UniMessage.text("\n".join(lines)).finish()

@@ -7,7 +7,7 @@
 
 <div align="center">
 
-# nonebot_plugin_l4d2_server 1.4.0
+# nonebot_plugin_l4d2_server 1.4.2
 
 _✨Nonebot & Left 4 Dead 2 server 操作 ✨_
 
@@ -183,7 +183,10 @@ Windows / Linux 都有预编译 wheel，装上即用（比原来的 Playwright �
 - [x] **单服 CRUD 指令**（v1.4.0）：不用手动编辑 JSON
 - [x] **创意工坊批量并发下载**（v1.4.0）：流式写入 + 进度回报
 - [x] **组查询快扫**：两轮短超时探测 + 离线负缓存，67 台组冷查询 5.7-7.7s → 2.2-2.6s，且在线服识别更准
-- [x] **历史巡检**：每小时记录全组在线状态，离线服指数退避、有人的服额外加密采样，供 `l4热力图` 使用
+- [x] **历史巡检**：每小时记录全组在线状态，离线服指数退避、有人的服额外加密采样，供 `l4热力图` / `l4趋势` / `l4热门地图` 使用
+- [x] **在线趋势折线图**：`l4趋势 云 1 7`，按真实采样时间轴画人数曲线，比格状热力图直观
+- [x] **热门地图排行**：`l4热门地图 云 30`，统计组内地图使用热度
+- [x] **服务器恢复提醒**：群里查一台离线服会登记，默认每 3 分钟复查，恢复后 @ 当时查询的人
 
 ## 新指令速览（v1.4.0）
 
@@ -198,6 +201,9 @@ Windows / Linux 都有预编译 wheel，装上即用（比原来的 Playwright �
 | `l4修改服务器 <组> <id> <新ip>` | `l4_edit_server`、`l4editserver` | SUPERUSER | 改单服 ip |
 | `l4查看组 <组>` | `l4showgroup`、`l4列服务器` | SUPERUSER | 列组成员 + 在线状态 |
 | `l4创意工坊 id1,id2 id3` | — | `l4_permission_set` | 批量并发下载（逗号/空格/换行分隔） |
+| `l4热力图 <组> [天数]` | `l4_heatmap`、`l4heatmap` | — | 整组按星期×小时的在线总人数（1-30 天） |
+| `l4趋势 <组> [天数]` | `l4_trend`、`l4trend`、`l4趋势图` | — | 整组在线人数折线图，按真实采样时间轴绘制（1-30 天） |
+| `l4热门地图 [组] [天数]` | `l4_topmaps`、`l4topmaps`、`l4地图排行` | — | 地图热度排行；不传组名统计全部组（1-90 天） |
 
 服务器组维护类指令同样需要 **SUPERUSER**，因为它们会整体改写或清空组数据：
 
@@ -246,6 +252,11 @@ L4_HISTORY_INTERVAL=3600         # 历史记录周期秒；0=关闭（热力图�
 L4_HISTORY_DEAD_RETRY_MAX=7200   # 离线服最长重试间隔秒，从上面的周期起翻倍封顶；0=不退避
 L4_HISTORY_HOT_INTERVAL=300      # 热服加密采样周期秒；0=关闭
 L4_HISTORY_HOT_WINDOW=7200       # 只加密采样这段时间内有过玩家的服；0=关闭
+
+# 恢复提醒（群里查离线服时自动登记）
+L4_WATCH_INTERVAL=180            # 复查周期秒；0=关闭功能（查离线服不再自动通知）
+L4_WATCH_TTL=86400               # 登记有效期秒，超时还没恢复就丢弃；0=不过期
+L4_WATCH_MAX=200                 # 名单上限条数，超出丢最早的一条；0=不限
 
 # 工坊
 L4_WORKSHOP_CONCURRENCY=3        # 批量下载并发上限（1~8）
@@ -336,6 +347,14 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 | `L4_LOCAL` | `[]` | 本地 L4D2 服务器路径列表（JSON 数组） |
 | `L4_MAP_INDEX` | `0` | `L4_LOCAL` 里操作第几个服务器 |
 
+### 查询 / 提醒
+
+| 字段 | 默认 | 说明 |
+|---|---|---|
+| `L4_WATCH_INTERVAL` | `180` | 恢复提醒复查周期秒；0=关闭。群里查一台离线服时登记，恢复后 @ 当时查询的人 |
+| `L4_WATCH_TTL` | `86400` | 登记有效期秒，超时还没恢复就丢弃，避免永久死服占名单；0=不过期 |
+| `L4_WATCH_MAX` | `200` | 名单上限条数，超出丢最早一条；0=不限 |
+
 ### 出图
 
 | 字段 | 默认 | 说明 |
@@ -362,7 +381,9 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 `L4_FAVORITE_CHECK_INTERVAL`、`L4_FAVORITE_PLAYER_DELTA`、
 `L4_WORKSHOP_CONCURRENCY`；以及历史记录的 5 项 `L4_HISTORY_INTERVAL`、
 `L4_HISTORY_RETENTION_DAYS`（默认 `30`，每天 04:00 清理更早的记录）、
-`L4_HISTORY_DEAD_RETRY_MAX`、`L4_HISTORY_HOT_INTERVAL`、`L4_HISTORY_HOT_WINDOW`。
+`L4_HISTORY_DEAD_RETRY_MAX`、`L4_HISTORY_HOT_INTERVAL`、`L4_HISTORY_HOT_WINDOW`；
+恢复提醒的 3 项 `L4_WATCH_INTERVAL`、`L4_WATCH_TTL`、`L4_WATCH_MAX`
+（见上一节表格）。
 
 ## 和 0.x.x 更改部分
 
@@ -372,6 +393,27 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 - **服务器列表（`云`）地图名溢出处理**：`.map-name` CSS 增加 `text-overflow: ellipsis`，超长地图名以省略号截断，不再撑破卡片；
 - **查服背景图按渲染类型拆分目录**（后续调整）：`/云`（服务器列表）从 `<data_dir>/custom_backgrounds/` 根目录的所有图片中随机抽一张，目录为空时回退到内置 `background.jpg`；`/云1`（单服务器卡）固定使用深蓝灰纯色，不加载任何图片。详见「自定义服务器列表背景图片」；
 - **数据路径统一由 `services/path_resolver.py` 决定**：组文件、sb_pages、自定义背景图、迁移脚本都从 `<cwd>/data/nonebot_plugin_l4d2_server/` 派生，不再各自写死相对路径。`l4_path` 配置项已移除（设了也不生效）。
+
+## v1.4.2 相对 v1.4.1 的变化
+
+- **安全修复**：`l4删除组` / `l4删除页` / `l4导出组` / `l4添加组` / `l4刷新组`
+  等服务器组维护指令补上 **SUPERUSER** 鉴权（此前任意群成员都能删掉整个组）。
+- **修复管理指令全部失效**：部署方 `.env` 里的 `SUPERUSER=[...]`（单数）是错的，
+  NoneBot 2.x 只认 `SUPERUSERS`（复数，且 QQ 号要写成字符串）。配置拼写修正后，
+  原先依赖 `permission=SUPERUSER` 的指令才真正生效；历史查询类指令改为全员可用。
+- **查询提速**：整组查询（如 `/云`）改两轮短超时快扫 + 离线负缓存，67 台组冷查询
+  5.7-7.7s → 2.2-2.6s；`tj` / `zl` / `kl` 筛选改整组一次批量查询。
+- **出图修复**：查服列表背景不再横向平铺成三份；fontconfig 字体配置随包发布，
+  中英数字体统一；出图栈改用 nonebot-plugin-htmlkit（litehtml），不再需要 Playwright。
+  服务器需要 glibc ≥ 2.34 并装好中文字体（如 `fonts-noto-cjk`）。
+- **历史数据新用途**：`l4趋势 <组> [天数]` 画整组在线人数折线图，
+  `l4热力图 <组> [天数]` 输出 7×24 色块热力图（均为 PIL 图片），
+  `l4热门地图 [组] [天数]` 按组内地图使用热度排行。
+- **服务器恢复提醒**：群里查一台离线服会登记，默认每 3 分钟复查，恢复后 @ 当时
+  查询的人（只提醒恢复，不做掉线告警）。可用 `L4_WATCH_INTERVAL` / `L4_WATCH_TTL`
+  / `L4_WATCH_MAX` 调整。
+- **历史巡检优化**：周期默认 300s → 3600s，离线服指数退避，有人的服额外加密采样
+  （`L4_HISTORY_HOT_INTERVAL`），热力图有人时段每小时 12 个样本。
 
 ## v1.4.0 相对 v1.3.x 的变化
 

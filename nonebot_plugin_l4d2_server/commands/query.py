@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Optional
 
 from nonebot import get_driver
-from nonebot.adapters import Message
+from nonebot.adapters import Event, Message
 from nonebot.consts import CMD_ARG_KEY, CMD_KEY, PREFIX_KEY
 from nonebot.log import logger
 from nonebot.matcher import Matcher
@@ -15,10 +15,11 @@ from nonebot.typing import T_State
 from nonebot_plugin_alconna import UniMessage
 
 from ..config import config
+from ..http_helpers import split_maohao
 from ..messages import Gm, Sm, split_message
 from ..registry import registry
 from ..render import build_help_image
-from ..services import server_query
+from ..services import server_query, watch
 
 l4_help = on_command("l4_help", aliases={"l4help", "l4d2帮助"})
 l4_list_all_servers = on_command("l4_all", aliases={"l4all", "l4全服"})
@@ -92,8 +93,51 @@ async def _help_handler() -> None:
         await UniMessage.text(out).send()
 
 
+async def _register_watch_if_offline(
+    event: Event,
+    command: str,
+    server_id: str,
+    msg: str | bytes,
+) -> None:
+    """查单体服务器时若它离线，登记恢复提醒（会 @ 发起人）。
+
+    只在「查了单台、且这台确实不在线」时登记 —— 用户主动关心过才通知，
+    不做全服订阅（那是 ``l4_favorite`` 的职责）。
+    """
+    if msg != Sm.server_outtime:
+        return
+    if int(config.l4_watch_interval) <= 0:
+        return
+    endpoint = server_query.find_endpoint(command, server_id)
+    if endpoint is None:
+        return
+    host, port = endpoint
+    gid = int(getattr(event, "group_id", 0) or 0)
+    uid = int(getattr(event, "user_id", 0) or 0)
+    if gid <= 0 or uid <= 0:
+        return
+    try:
+        added = await watch.add_watch(
+            host=host,
+            port=port,
+            target_group_id=gid,
+            user_id=uid,
+            label=f"{command}{server_id}",
+        )
+    except Exception as exc:
+        logger.warning(f"[l4] 登记恢复提醒失败 {host}:{port}: {exc}")
+        return
+    if added:
+        minutes = max(1, int(config.l4_watch_interval) // 60)
+        logger.debug(
+            f"[l4] 已登记恢复提醒 {command}{server_id} ({host}:{port})，"
+            f"每 {minutes} 分钟复查一次",
+        )
+
+
 @l4_request.handle()
 async def _server_query_handler(
+    event: Event,
     start: str = CommandStart(),
     command: str = RawCommand(),
     args: Message = CommandArg(),
@@ -127,6 +171,8 @@ async def _server_query_handler(
     if msg is None:
         await UniMessage.text(Sm.server_outtime).finish()
         return
+
+    await _register_watch_if_offline(event, command, server_id, msg)
 
     logger.info(f"{Gm.outputing_group} {server_id}")
 
@@ -188,8 +234,33 @@ async def _all_servers_handler() -> None:
         await UniMessage.text(chunk).send()
 
 
+async def _register_watch_for_ip(event: Event, ip: str, out: str | bytes) -> None:
+    """``connect`` 指令查离线服务器时同样登记恢复提醒。"""
+    if out != Sm.server_outtime:
+        return
+    if int(config.l4_watch_interval) <= 0:
+        return
+    host, port = split_maohao(ip)
+    if not host or port <= 0:
+        return
+    gid = int(getattr(event, "group_id", 0) or 0)
+    uid = int(getattr(event, "user_id", 0) or 0)
+    if gid <= 0 or uid <= 0:
+        return
+    try:
+        await watch.add_watch(
+            host=host,
+            port=port,
+            target_group_id=gid,
+            user_id=uid,
+            label=f"connect {host}:{port}",
+        )
+    except Exception as exc:
+        logger.warning(f"[l4] 登记恢复提醒失败 {host}:{port}: {exc}")
+
+
 @l4_connect_server.handle()
-async def _connect_handler(args: Message = CommandArg()) -> None:
+async def _connect_handler(event: Event, args: Message = CommandArg()) -> None:
     ip = args.extract_plain_text()
     if ip:
         out = await server_query.get_ip_server(ip)
@@ -197,6 +268,7 @@ async def _connect_handler(args: Message = CommandArg()) -> None:
             await UniMessage.image(raw=out).send()
         else:
             await UniMessage.text(out).send()
+        await _register_watch_for_ip(event, ip, out)
 
 
 @l4_find_player.handle()

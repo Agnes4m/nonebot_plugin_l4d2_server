@@ -71,6 +71,7 @@ async def _on_startup() -> None:
     # 启动后台 A2S 历史记录任务 + 清过期记录
     await _start_history_recorder()
     _start_history_hot_job()
+    _start_watch_job()
     await asyncio.to_thread(
         purge_older_than,
         int(config.l4_history_retention_days),
@@ -238,6 +239,22 @@ def _start_history_hot_job() -> None:
     from .services.history_hot import register_hot_job
 
     register_hot_job(scheduler, config)
+
+
+def _start_watch_job() -> None:
+    """恢复提醒：用户查过某台离线服后，周期复查并在恢复时 @ 他。
+
+    登记发生在 ``commands/query.py``（``/云1`` 或 ``connect`` 查到离线服时），
+    本任务只负责复查与推送。复查**不走 probe**：probe 用 ``_probe_sem``，
+    会和用户的整组查询抢并发槽位（实测把 ``/云`` 从 2.2 秒拖到 8.4 秒）。
+    实现在 ``services/watch.py``。
+    """
+    from nonebot_plugin_apscheduler import scheduler
+
+    from .config import config
+    from .services.watch import register_watch_job
+
+    register_watch_job(scheduler, config)
 
 
 __plugin_meta__ = PluginMetadata(

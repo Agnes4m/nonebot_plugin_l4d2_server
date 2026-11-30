@@ -159,6 +159,146 @@ def heatmap(
     return out
 
 
+def series(
+    host: str,
+    port: int,
+    days: int = 7,
+    *,
+    online_only: bool = True,
+) -> list[tuple[int, int]]:
+    """返回 ``[(timestamp, player_count)]``，按时间升序，供趋势图用。
+
+    ``online_only=True``（默认）只取 ``max_players>0`` 的样本 —— 离线那一刻
+    的 0 人不代表「服里没人」，画进折线会把线拽到底，应该留成断点。
+    """
+    cutoff = int(time.time()) - days * 86400
+    sql = (
+        "SELECT timestamp, player_count FROM a2s_history "
+        "WHERE host=? AND port=? AND timestamp>=?"
+    )
+    if online_only:
+        sql += " AND max_players>0"
+    sql += " ORDER BY timestamp ASC"
+    with _lock:
+        conn = _conn_lazy()
+        rows = conn.execute(sql, (host, port, cutoff)).fetchall()
+    return [(int(r[0]), int(r[1])) for r in rows]
+
+
+def _group_samples(
+    hosts: Iterable[tuple[str, int]],
+    days: int,
+    *,
+    online_only: bool,
+) -> list[tuple[int, str, int, int]]:
+    """取组内所有服在窗口内的样本 ``(ts, host, port, player_count)``。"""
+    pairs = [(str(h), int(p)) for h, p in hosts]
+    if not pairs:
+        return []
+    cutoff = int(time.time()) - days * 86400
+    keys = [f"{h}:{p}" for h, p in pairs]
+    placeholders = ",".join("?" * len(keys))
+    sql = (
+        "SELECT timestamp, host, port, player_count FROM a2s_history "
+        f"WHERE timestamp>=? AND host||':'||port IN ({placeholders})"
+    )
+    if online_only:
+        sql += " AND max_players>0"
+    with _lock:
+        conn = _conn_lazy()
+        rows = conn.execute(sql, (cutoff, *keys)).fetchall()
+    return [(int(r[0]), str(r[1]), int(r[2]), int(r[3])) for r in rows]
+
+
+def group_heatmap(
+    hosts: Iterable[tuple[str, int]],
+    days: int = 7,
+) -> list[tuple[int, int, float, int]]:
+    """组维度热力图：每 (星期, 小时) 格子的组内在线总人数。
+
+    为避免热服加密采样（每 5 分钟一次）把同一台服的多个样本重复计入，
+    先对每台服在该格子内取平均，再把各服相加。``sample_count`` 记的是
+    参与求和的服务器数。只统计在线样本（离线时的 0 人不代表「没人玩」）。
+    """
+    samples = _group_samples(hosts, days, online_only=True)
+    per_server: dict[tuple[int, int, str, int], list[int]] = {}
+    for ts, host, port, pc in samples:
+        lt = time.localtime(ts)
+        per_server.setdefault((lt.tm_wday, lt.tm_hour, host, port), []).append(pc)
+
+    totals: dict[tuple[int, int], list[int]] = {}
+    for (wd, hour, _host, _port), pcs in per_server.items():
+        totals.setdefault((wd, hour), []).append(int(sum(pcs) / len(pcs)))
+
+    out: list[tuple[int, int, float, int]] = []
+    for wd in range(7):
+        for hour in range(24):
+            servers = totals.get((wd, hour), [])
+            avg = float(sum(servers)) if len(servers) >= 2 else 0.0
+            out.append((wd, hour, avg, len(servers)))
+    return out
+
+
+def group_series(
+    hosts: Iterable[tuple[str, int]],
+    days: int = 7,
+    *,
+    bucket_seconds: int = 3600,
+) -> list[tuple[int, int]]:
+    """组维度趋势：按 1 小时桶聚合组内在线总人数 ``[(桶起始时间, 总人数)]``。
+
+    每台服在桶内先取平均再求和，避免热服加密采样的多个样本被重复计入；
+    只取 ``max_players>0`` 的在线样本，按桶起始时间升序返回。
+    """
+    bucket = max(60, int(bucket_seconds))
+    samples = _group_samples(hosts, days, online_only=True)
+    per_bucket: dict[int, dict[tuple[str, int], list[int]]] = {}
+    for ts, host, port, pc in samples:
+        b = (ts // bucket) * bucket
+        per_bucket.setdefault(b, {}).setdefault((host, port), []).append(pc)
+
+    out: list[tuple[int, int]] = []
+    for b in sorted(per_bucket):
+        per_server = per_bucket[b]
+        total = sum(int(sum(pcs) / len(pcs)) for pcs in per_server.values())
+        out.append((b, total))
+    return out
+
+
+def top_maps(
+    hosts: Iterable[tuple[str, int]],
+    days: int = 7,
+    limit: int = 10,
+) -> list[tuple[str, int, int, float]]:
+    """按地图统计热度：``[(map_name, 服务器数, 样本数, 平均人数)]``。
+
+    只统计 ``max_players>0`` 的在线样本（离线记录的 ``map_name`` 是「无」，
+    算进来会让「无」永远排第一）。``hosts`` 限定组内服务器，避免把已删组
+    的历史也算进去。按「使用该地图的服务器数」降序，其次样本数。
+    """
+    pairs = [(str(h), int(p)) for h, p in hosts]
+    if not pairs or limit <= 0:
+        return []
+    cutoff = int(time.time()) - days * 86400
+    keys = [f"{h}:{p}" for h, p in pairs]
+    placeholders = ",".join("?" * len(keys))
+    sql = (
+        "SELECT map_name, "
+        "COUNT(DISTINCT host||':'||port) AS servers, "
+        "COUNT(*) AS samples, "
+        "AVG(player_count) AS avg_pc "
+        "FROM a2s_history "
+        f"WHERE timestamp>=? AND max_players>0 AND host||':'||port IN ({placeholders}) "
+        "AND map_name IS NOT NULL AND map_name<>'' AND map_name<>'无' "
+        "GROUP BY map_name "
+        "ORDER BY servers DESC, samples DESC LIMIT ?"
+    )
+    with _lock:
+        conn = _conn_lazy()
+        rows = conn.execute(sql, (cutoff, *keys, int(limit))).fetchall()
+    return [(str(r[0]), int(r[1]), int(r[2]), float(r[3] or 0.0)) for r in rows]
+
+
 def purge_older_than(days: int) -> int:
     """删除 ``timestamp < now - days*86400`` 的记录；返回删除条数。"""
     cutoff = int(time.time()) - days * 86400

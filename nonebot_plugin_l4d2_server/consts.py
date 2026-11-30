@@ -8,6 +8,7 @@ from pathlib import Path
 FAVORITES_FILENAME = "favorites.json"
 NOTIFY_STATE_FILENAME = "notify_state.json"
 BLOCKLIST_FILENAME = "blocklist.json"
+WATCH_FILENAME = "watch.json"
 
 # 包内资源路径
 FONT_PATH = Path(__file__).parent / "render" / "fonts" / "loli.ttf"
@@ -39,6 +40,7 @@ NON_GROUP_FILENAMES = frozenset(
         FAVORITES_FILENAME,
         NOTIFY_STATE_FILENAME,
         BLOCKLIST_FILENAME,
+        WATCH_FILENAME,
         LEGACY_URL_FILENAME,
         SB_PAGES_FILENAME,
     },

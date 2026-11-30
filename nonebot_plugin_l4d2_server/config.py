@@ -172,6 +172,23 @@ class ConfigModel(BaseModel):
         description="判定「热服」的回看窗口秒；l4_history_hot_window 内出现过玩家的服"
         "参与加密采样。0=关闭加密采样（等价 l4_history_hot_interval=0）",
     )
+    l4_watch_interval: int = Field(
+        default=180,
+        ge=0,
+        description="服务器恢复提醒的复查周期秒；0=关闭该功能（查离线服不再自动"
+        "登记）。用户在群里查一台离线服时才会登记，恢复后 @ 当时查询的人",
+    )
+    l4_watch_ttl: int = Field(
+        default=86400,
+        ge=0,
+        description="恢复提醒的有效期秒；超过这个时间还没恢复就丢弃，避免一台永久"
+        "死服一直占着名单。0=不过期",
+    )
+    l4_watch_max: int = Field(
+        default=200,
+        ge=0,
+        description="恢复提醒名单上限条数；超过时丢弃最早登记的一条。0=不限",
+    )
     l4_image_max_servers: int = Field(
         default=0,
         ge=0,

@@ -28,7 +28,7 @@
       },
       {
         "name": "(组)(id)",
-        "desc": "查询单服信息",
+        "desc": "查询单服；离线登记恢复提醒",
         "eg": "云1",
         "need_ck": false,
         "need_sk": false,
@@ -46,6 +46,30 @@
         "name": "l4全服",
         "desc": "返回可以查询的所有服务器组",
         "eg": "l4全服",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "l4热力图",
+        "desc": "整组按星期/小时看在线人数",
+        "eg": "l4热力图 云 7",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "l4趋势",
+        "desc": "整组在线人数折线图，看几点人多",
+        "eg": "l4趋势 云 7",
+        "need_ck": false,
+        "need_sk": false,
+        "need_admin": false
+      },
+      {
+        "name": "l4热门地图",
+        "desc": "组内地图热度排行",
+        "eg": "l4热门地图 云 7",
         "need_ck": false,
         "need_sk": false,
         "need_admin": false
@@ -106,7 +130,7 @@
         "eg": "l4添加组 云 123.com",
         "need_ck": false,
         "need_sk": false,
-        "need_admin": false
+        "need_admin": true
       },
       {
         "name": "l4刷新组",
@@ -114,7 +138,7 @@
         "eg": "l4刷新组",
         "need_ck": false,
         "need_sk": false,
-        "need_admin": false
+        "need_admin": true
       },
       {
         "name": "l4列组",
@@ -122,31 +146,31 @@
         "eg": "l4列组",
         "need_ck": false,
         "need_sk": false,
-        "need_admin": false
+        "need_admin": true
       },
       {
         "name": "l4删除组",
         "desc": "删除sb组网址",
-        "eg": "l4列组 云",
+        "eg": "l4删除组 云",
         "need_ck": false,
         "need_sk": false,
-        "need_admin": false
+        "need_admin": true
       },
       {
         "name": "l4删除页",
-        "desc": "删除sb组网址",
-        "eg": "",
+        "desc": "删除sb组的分页",
+        "eg": "l4删除页 云 2",
         "need_ck": false,
         "need_sk": false,
-        "need_admin": false
+        "need_admin": true
       },
       {
         "name": "l4导出组",
         "desc": "导出sb组网址",
-        "eg": "",
+        "eg": "l4导出组 云",
         "need_ck": false,
         "need_sk": false,
-        "need_admin": false
+        "need_admin": true
       },
       {
         "name": "l4添加ban",
