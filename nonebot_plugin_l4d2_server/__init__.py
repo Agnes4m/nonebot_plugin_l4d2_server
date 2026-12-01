@@ -67,6 +67,7 @@ async def _on_startup() -> None:
     register_picker_handlers()
     ensure_user_background_dir()
     ensure_user_words_dir()
+    _log_render_engine()
     await init_favorite_scheduler()
     # 启动后台 A2S 历史记录任务 + 清过期记录
     await _start_history_recorder()
@@ -239,6 +240,17 @@ def _start_history_hot_job() -> None:
     from .services.history_hot import register_hot_job
 
     register_hot_job(scheduler, config)
+
+
+def _log_render_engine() -> None:
+    """启动时把实际使用的出图后端打到日志。
+
+    ``L4_RENDER_ENGINE`` 写 auto 时到底走了哪个后端、htmlrender 是不是装好了，
+    远程排障时只能靠这条日志判断——否则「旧机器排版不一样」会一直怀疑错方向。
+    """
+    from .render.engine import describe_engine
+
+    logger.info(f"[l4] {describe_engine()}")
 
 
 def _start_watch_job() -> None:

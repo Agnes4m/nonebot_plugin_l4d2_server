@@ -16,6 +16,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 # Make the inner package importable as a top-level package so ``import registry``
 # and ``from nonebot_plugin_l4d2_server.api.l4d2 import L4D2Api`` both work.
 INNER = Path(__file__).parent.parent / "nonebot_plugin_l4d2_server"
@@ -52,6 +54,15 @@ def _ensure_nonebot() -> None:
 # Run at import time (before any test collection).
 _ensure_nonebot()
 logging.getLogger("nonebot").setLevel(logging.CRITICAL)
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    """把插件数据目录指到 tmp_path，避免用例碰到真实的 ``data/``。"""
+    from nonebot_plugin_l4d2_server.services import path_resolver
+
+    monkeypatch.setattr(path_resolver, "_data_dir", tmp_path)
+    return tmp_path
 
 
 def pytest_addoption(parser):

@@ -95,11 +95,22 @@ class ConfigModel(BaseModel):
         le=8,
         description="创意工坊并发下载数",
     )
+    l4_render_engine: str = Field(
+        default="auto",
+        description="服务器列表出图后端：auto / litehtml / playwright。"
+        "litehtml 是内置的本地渲染（nonebot-plugin-htmlkit），无外部依赖，"
+        "但在部分旧发行版上 CSS 支持不一致（状态胶囊丢失、地图名右移、emoji 变方块）；"
+        "playwright 用 nonebot-plugin-htmlrender + Chromium，排版与浏览器完全一致，"
+        "但需要另外装 htmlrender、playwright 和 chromium（约 150MB，"
+        "老发行版常因缺 libnss3/libatk/libgbm 装不上），每图多 1-3s。"
+        "auto=装了 htmlrender 就用 playwright，否则 litehtml；"
+        "显式写 playwright 但依赖缺失时打 warning 并退回 litehtml",
+    )
     l4_render_timeout: float = Field(
         default=15.0,
         gt=0,
-        description="htmlkit 单页出图硬上限秒；超时/失败/空字节时该页（及同次查询"
-        "后续各页）改用纯 PIL 简易图",
+        description="单页出图硬上限秒（litehtml / playwright 都适用）；超时/失败/"
+        "空字节时该页（及同次查询后续各页）改用纯 PIL 简易图",
     )
     l4_jpeg_quality: int = Field(
         default=82,

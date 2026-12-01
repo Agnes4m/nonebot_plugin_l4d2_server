@@ -151,10 +151,11 @@ conda install nonebot-plugin-l4d2-server
 
 ### 出图依赖：nonebot-plugin-htmlkit
 
-出图走 `nonebot-plugin-htmlkit` → [litehtml](https://github.com/litehtml/litehtml)，
-纯 C++ 本地渲染，**不再需要 Chromium / Playwright**，也不用 `playwright install`，
+出图默认走 `nonebot-plugin-htmlkit` → [litehtml](https://github.com/litehtml/litehtml)，
+纯 C++ 本地渲染，**默认不需要 Chromium / Playwright**，也不用 `playwright install`，
 Windows / Linux 都有预编译 wheel，装上即用（比原来的 Playwright 方案省几百 MB
-内存和一次浏览器冷启动）。
+内存和一次浏览器冷启动）。需要和浏览器完全一致的排版时，可以按机器切到
+Playwright 后端，见本节末尾「可选：回退到 Playwright（Chromium）出图」。
 
 代价是 litehtml 的 CSS 支持比 Chromium 少：`display:flex`、`display:grid`、
 `calc()`、`position:absolute` 这类都不支持，模板必须用块级 / 表格 / 浮动布局。
@@ -169,8 +170,43 @@ Windows / Linux 都有预编译 wheel，装上即用（比原来的 Playwright �
   现在改用提高白色底的不透明度（`.outer-frame` 0.72、`.server-card` 0.85）来
   保证对比度。
 
-> 如果从旧版本升级过来，可以把 `playwright` 卸载、`~/.cache/ms-playwright`
-> 目录删掉，省 300 MB+ 空间。
+> 如果从旧版本升级过来、又不需要 Chromium 后端，可以把 `playwright` 卸载、
+> `~/.cache/ms-playwright` 目录删掉，省 300 MB+ 空间。
+
+#### 可选：回退到 Playwright（Chromium）出图
+
+litehtml 的排版和浏览器总有细差，换一台机器可能就偏几像素。默认后端仍是
+litehtml，但可以按机器切到 Chromium：
+
+```
+L4_RENDER_ENGINE=auto      # auto（默认）/ litehtml / playwright
+```
+
+- `auto`：装了 `nonebot-plugin-htmlrender` + `playwright` 就用 Chromium，否则 litehtml。
+- `playwright`：显式要求 Chromium；依赖缺失时**打 warning 并回退 litehtml**，不会不出图。
+- `litehtml`：只用本地渲染，永远不碰浏览器。
+
+要用 Chromium 得自己装（不在插件依赖里，避免给所有人塞 300 MB）：
+
+```bash
+pip install nonebot-plugin-htmlrender playwright
+playwright install chromium
+# 旧发行版还可能需要：playwright install-deps chromium
+# （缺 libnss3 / libatk / libgbm / libxkbcommon 时 Chromium 起不来）
+```
+
+装了 extras 的话一条命令也行（等价于上面两行，之后仍要 `playwright install`）：
+
+```bash
+pip install "nonebot-plugin-l4d2-server[playwright]"
+playwright install chromium
+```
+
+extras 锁定 `nonebot-plugin-htmlrender>=0.6.7,<0.8`；如果你装的是 0.8.x，
+插件内的引擎层也做了兼容（0.8 起 `html_to_pic` 换成 `render_html`）。
+
+Playwright 出图失败（浏览器没装、缺系统库）时会自动回落 litehtml，日志里会写明
+常见原因。启动时还会打一行 `[l4] 出图后端：...`，远程排障先看这行。
 
 ## 主要功能
 
@@ -262,8 +298,9 @@ L4_WATCH_MAX=200                 # 名单上限条数，超出丢最早的一条
 L4_WORKSHOP_CONCURRENCY=3        # 批量下载并发上限（1~8）
 
 # 出图
+L4_RENDER_ENGINE=auto            # 出图后端：auto / litehtml / playwright（Chromium）
 L4_IMAGE_PAGE_SIZE=30            # 组查询每张图最多几台服，超出自动分多张发送（1~200）
-L4_RENDER_TIMEOUT=15             # 单页出图超时秒；超时 / 渲染失败时改用简易图
+L4_RENDER_TIMEOUT=15             # 单页出图超时秒（两种后端都适用）；超时 / 渲染失败时改用简易图
 L4_JPEG_QUALITY=82               # 列表 JPEG 质量（40~95）；调低可减小体积、加快上传
 L4_RENDER_CACHE_TTL=0            # 出图结果缓存秒；0=不缓存。开启后相同 HTML 直接复用图片，
                                  # 配合 L4_A2S_CACHE_TTL 可让短时间内的重复查询几乎零耗时
@@ -359,9 +396,10 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
+| `L4_RENDER_ENGINE` | `auto` | 出图后端：`auto` / `litehtml` / `playwright`；见上文「可选：回退到 Playwright」 |
 | `L4_IMAGE_PAGE_SIZE` | `30` | 组查询每张图最多几台服，超出自动分多张（1~200） |
 | `L4_IMAGE_MAX_SERVERS` | `0` | 组内服数超过此值时不出图、只回文字提示；0=不限 |
-| `L4_RENDER_TIMEOUT` | `15` | 单页出图超时秒，超时改用简易图 |
+| `L4_RENDER_TIMEOUT` | `15` | 单页出图超时秒（两种后端都适用），超时改用简易图 |
 | `L4_JPEG_QUALITY` | `82` | 列表 JPEG 质量（40~95） |
 | `L4_RENDER_CACHE_TTL` | `0` | 出图结果缓存秒；0=不缓存 |
 | `L4_NAME_STRIP_PATTERN` | `'^Anne云服#\d+'` | 列表里去掉的服务器名前缀（正则），留空不处理 |

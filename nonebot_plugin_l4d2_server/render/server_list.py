@@ -1,4 +1,17 @@
-"""Server-list HTML rendering via nonebot_plugin_htmlkit (litehtml)."""
+"""Server-list HTML rendering.
+
+两种渲染后端，靠 ``L4_RENDER_ENGINE`` 选择：
+
+- ``litehtml``（默认）：``nonebot-plugin-htmlkit``，纯本地 C 渲染，无浏览器依赖。
+  在部分旧发行版上 litehtml 的 CSS 支持与当前版本不一致（状态胶囊丢失、
+  地图名跑到右边、emoji 变成方块），排版不可控。
+- ``playwright``：``nonebot-plugin-htmlrender`` + Chromium，排版与浏览器完全一致，
+  代价是多 ~150MB 浏览器和每次出图 1-3s。
+- ``auto``：装了 htmlrender + playwright 就用 playwright，否则退回 litehtml。
+
+htmlrender 是**可选依赖**：这里用 try/except 导入，没装也不影响插件加载，
+选到 playwright 时只是打一条 warning 并退回 litehtml。
+"""
 
 from __future__ import annotations
 
@@ -15,11 +28,14 @@ from nonebot_plugin_htmlkit import html_to_pic
 from ..config import config
 from ..consts import RENDER_BACKGROUNDS_PATH, RENDER_TEMPLATES_PATH
 from .background import pick_random_user_background
+from .engine import ENGINE_PLAYWRIGHT, render_with_playwright, resolve_engine
 from .images import convert_duration
 
 _template_env: Environment | None = None
 
 # litehtml 在 C 层同步渲染且占住 GIL，并发出图只会互相拖慢。
+# Chromium 后端本身可以并发，但两条后端共用这把锁，出图频率本就很低（一次查服
+# 一页一张），保持串行更省内存，也能避免两种后端交替启动浏览器。
 _render_lock = asyncio.Lock()
 
 _screenshot_cache: dict[str, tuple[float, bytes]] = {}
@@ -83,7 +99,11 @@ async def _build_html(
 
 
 async def _screenshot(content: str) -> Optional[bytes]:
-    """litehtml 出图；超时直接放弃，其它异常重试一次（防字体缓存、图片解码偶发失败）。"""
+    """按 ``L4_RENDER_ENGINE`` 选后端出图；超时直接放弃，其它异常重试一次。
+
+    超时对两条后端都生效：Chromium 冷启动 + 缺系统库时可能卡很久，不能让它
+    把整次查服拖死。
+    """
     ttl = int(config.l4_render_cache_ttl)
     key = (
         hashlib.blake2b(content.encode("utf-8"), digest_size=16).hexdigest()
@@ -96,26 +116,21 @@ async def _screenshot(content: str) -> Optional[bytes]:
             return hit[1]
 
     timeout = float(config.l4_render_timeout)
+    engine = resolve_engine()
     for attempt in (1, 2):
         try:
             async with _render_lock:
-                # 920 略大于模板 900px，避免 allow_refit 把整页等比压缩
                 pic = await asyncio.wait_for(
-                    html_to_pic(
-                        content,
-                        base_url=f"file://{RENDER_TEMPLATES_PATH.as_posix()}/",
-                        image_format="jpeg",
-                        jpeg_quality=int(config.l4_jpeg_quality),
-                        max_width=920,
-                        allow_refit=True,
-                    ),
+                    _render_once(engine, content),
                     timeout=timeout,
                 )
         except asyncio.TimeoutError:
-            logger.warning(f"渲染服务器列表超时（>{timeout:g}s）")
+            logger.warning(f"渲染服务器列表超时（>{timeout:g}s，后端 {engine}）")
             return None
         except Exception as exc:
-            logger.warning(f"渲染服务器列表失败（第 {attempt} 次）: {exc!r}")
+            logger.warning(
+                f"渲染服务器列表失败（第 {attempt} 次，后端 {engine}）: {exc!r}",
+            )
             continue
         if pic:
             if key:
@@ -123,8 +138,35 @@ async def _screenshot(content: str) -> Optional[bytes]:
                     _screenshot_cache.clear()
                 _screenshot_cache[key] = (time.monotonic() + ttl, pic)
             return pic
-        logger.warning(f"渲染服务器列表返回空字节（第 {attempt} 次）")
+        logger.warning(f"渲染服务器列表返回空字节（第 {attempt} 次，后端 {engine}）")
     return None
+
+
+async def _render_once(engine: str, content: str) -> Optional[bytes]:
+    """按后端渲染一次。playwright 失败时当场回落到 litehtml。"""
+    base_url = f"file://{RENDER_TEMPLATES_PATH.as_posix()}/"
+    if engine == ENGINE_PLAYWRIGHT:
+        try:
+            return await render_with_playwright(
+                content,
+                base_url=base_url,
+                image_format="jpeg",
+                jpeg_quality=int(config.l4_jpeg_quality),
+            )
+        except Exception as exc:  # noqa: BLE001 - Chromium 起不来不该让查服挂掉
+            logger.warning(
+                f"playwright 出图失败，本次改用 litehtml（{exc!r}）。"
+                "常见原因：未执行 playwright install chromium，"
+                "或缺少 libnss3 / libatk / libgbm 等系统库",
+            )
+    return await html_to_pic(
+        content,
+        base_url=base_url,
+        image_format="jpeg",
+        jpeg_quality=int(config.l4_jpeg_quality),
+        max_width=920,
+        allow_refit=True,
+    )
 
 
 async def render_server_list(

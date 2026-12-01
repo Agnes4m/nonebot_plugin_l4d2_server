@@ -33,6 +33,34 @@ lib）有几处 CSS 支持缺口，表现在 `云` 这类服务器列表图上�
 `0.1.0rc5` 分别渲染同一组数据，两者排版一致（三列卡片、彩色胶囊、名字省略号、
 图标在位）。
 
+#### 新增：出图后端可选，支持回退到 Playwright（Chromium）
+
+litehtml 的排版和浏览器总有细差，同一份模板在不同机器上仍可能出现位置偏移。
+现在可以按机器选用 Chromium 出图，两条后端并存、失败自动回落。
+
+- 新增 `render/engine.py`：
+  - `playwright_available()` 只用 `importlib.util.find_spec` 探测，**不在模块顶层
+    import `nonebot_plugin_htmlrender`**——后者在 import 时就注册启动钩子拉
+    Chromium，即使选了 litehtml 也会被迫下载浏览器。
+  - `resolve_engine()` 读 `L4_RENDER_ENGINE`（`auto` / `litehtml` / `playwright`），
+    `playwright` 但依赖缺失时打 warning 回退 litehtml，未知值一律 litehtml。
+  - `render_with_playwright()` 适配 htmlrender 0.6.7 的参数名（`type` / `quality`
+    / `template_path`，与 htmlkit 的 `image_format` / `jpeg_quality` / `base_url`
+    不同），`viewport` 固定 920 宽对齐 litehtml 的 `max_width`。
+- `render/server_list.py` 的 `_screenshot()` 拆出 `_render_once(engine, content)`：
+  playwright 抛异常时 warning 说明常见原因（没跑 `playwright install chromium`、
+  缺 `libnss3` / `libatk` / `libgbm`），随后**直接穿透到 litehtml**，不会因为
+  Chromium 崩了就整张图不出。
+- 新增配置 `L4_RENDER_ENGINE`（默认 `auto`）。`auto` = 装了 htmlrender + playwright
+  就用 Chromium，否则 litehtml。
+- 启动时打一行 `[l4] 出图后端：...`，远程排障时看这行就知道实际走的哪条路。
+
+验证：本机把 Edge 当 Chromium（`HTMLRENDER_BROWSER_EXECUTABLE_PATH` 指向
+`msedge.exe`），`L4_RENDER_ENGINE=playwright` 出图正常——三列卡片、胶囊、玩家
+时长、平台 / VAC 图标都在；故意让它失败时会回落 litehtml 并出图。
+`nonebot-plugin-htmlrender` 未安装时 `resolve_engine()` 返回 litehtml，
+`describe_engine()` 会写明缺少哪个包。
+
 ### 1.4.2
 
 #### 修复：`SUPERUSER` 权限配置拼写错误，导致所有管理指令失效

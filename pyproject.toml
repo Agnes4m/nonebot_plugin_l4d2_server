@@ -40,6 +40,16 @@ license = { text = "GPLv3" }
 [project.urls]
 homepage = "https://github.com/Agnes4m/nonebot_plugin_l4d2_server"
 
+[project.optional-dependencies]
+# 可选：把出图后端切到 Chromium（L4_RENDER_ENGINE=playwright）。
+# 装完还要执行 `playwright install chromium`（旧发行版还要 install-deps）。
+# 上界 <0.8：0.8 起改成可插拔后端（默认不一定是 Chromium），API 也换了，
+# 这里只保证 0.6.x / 0.7.x 的 Playwright 路径（引擎层对 0.8 也做了兼容）。
+playwright = [
+    "nonebot-plugin-htmlrender>=0.6.7,<0.8",
+    "playwright>=1.40.0",
+]
+
 [build-system]
 requires = ["setuptools>=61", "wheel"]
 build-backend = "setuptools.build_meta"
