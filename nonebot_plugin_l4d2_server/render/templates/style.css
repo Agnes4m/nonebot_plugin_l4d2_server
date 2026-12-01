@@ -83,7 +83,7 @@ h1 {
 .map-name {
     font-size: 13px;
     color: #e74c3c;
-    margin: 8px 0;
+    margin: 8px 0 0 0;
     display: block;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -91,13 +91,34 @@ h1 {
     max-width: 100%;
 }
 
+/* 状态胶囊单独一行。
+   不再套 <label><span slider><span lock>：旧版 litehtml 对「行内元素里再套
+   inline-block + 背景色」支持不一致，会把整个背景块丢掉——旧机器上完全
+   看不到彩色胶囊就是这个原因。这里用块级容器的 text-align 定位，不依赖
+   float / flex / 绝对定位。 */
+.status_line {
+    margin: 4px 0 0 0;
+    display: block;
+    overflow: hidden;
+    line-height: 1.8;
+}
+
 .players {
     margin-top: 10px;
     font-size: 12px;
+    overflow: hidden;
 }
 
+/* 人数与平台图标并排：都用 inline-block 就地排，不用 float。
+   旧版 litehtml 在「float 容器里再 float:right 的 <img>」这种嵌套下会把
+   图标整个丢掉（旧 Linux 机器上右下角没有任何图标就是这个原因）。 */
 .status-indicator {
     display: inline;
+}
+
+.server-meta {
+    display: inline-block;
+    margin-left: 8px;
 }
 
 .online {
@@ -110,11 +131,6 @@ h1 {
 
 .warning {
     color: #f39c12;
-}
-
-.server-meta {
-    float: right;
-    margin-top: 10px;
 }
 
 .server-icon {
@@ -178,34 +194,6 @@ h1 {
     padding: 2px 8px;
     border-radius: 10px;
     font-size: 12px;
-}
-
-.switch {
-    display: inline;
-    margin-left: 6px;
-}
-
-.plugin_meta_line1 {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-}
-
-.slider.round {
-    border-radius: 24px;
-}
-
-.slider {
-    /* litehtml 无绝对定位：滑块底色不画，只保留里面的状态文字 */
-    display: inline;
-    background-color: transparent;
-}
-
-.slider .lock,
-.checkbox,
-.switch input {
-    display: none;
 }
 
 .error {

@@ -743,6 +743,45 @@ async def test_page_html_has_heading_names_and_background(style, monkeypatch):
         assert "云7" in html
 
 
+# ---------------- 旧版 litehtml 兼容（模板加固） ----------------
+
+
+def test_clip_shortens_with_ellipsis():
+    assert server_list._clip("短名字") == "短名字"
+    assert server_list._clip(None) == ""
+    clipped = server_list._clip("很长" * 20, 23)
+    assert clipped.endswith("...")
+    assert len(clipped) == 23
+
+
+@pytest.mark.usefixtures("data_dir")
+async def test_default_template_avoids_fragile_css(monkeypatch):
+    """旧版 litehtml 不吃 text-overflow / 行内套 inline-block 的背景块。
+
+    模板必须：(1) 不把状态胶囊塞进 label/slider 结构；(2) 不依赖 emoji 字形；
+    (3) 名字由 clip 过滤器在 Python 侧截断。
+    """
+    monkeypatch.setattr(config, "l4_style", "default")
+    seen: dict = {}
+
+    async def capture(html: str, **_kwargs) -> bytes:
+        seen["html"] = html
+        return b"jpeg"
+
+    monkeypatch.setattr(server_list, "html_to_pic", capture)
+    page = _out(3)
+    page[0]["name"] = "很长很长很长的服务器名字" * 3
+    assert await server_list.render_server_list(page, heading="云") == b"jpeg"
+
+    html = seen["html"]
+    assert "<label" not in html
+    assert 'class="switch"' not in html, "胶囊不再套 label/slider"
+    assert "🌎" not in html and "🔴" not in html, "不再依赖 emoji 字形"
+    assert "..." in html, "长名字由 clip 在 Python 侧截断"
+    assert 'class="status_line"' in html
+    assert 'class="status_text none"' in html or 'class="status_text' in html
+
+
 # ---------------- PIL 兜底图 ----------------
 
 

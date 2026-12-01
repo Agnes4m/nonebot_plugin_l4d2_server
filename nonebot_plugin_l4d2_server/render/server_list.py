@@ -25,6 +25,19 @@ _render_lock = asyncio.Lock()
 _screenshot_cache: dict[str, tuple[float, bytes]] = {}
 
 
+def _clip(text: object, length: int = 22) -> str:
+    """按字符数截断，尾部补 ``...``。
+
+    不能只靠 CSS 的 ``text-overflow: ellipsis``：旧版 litehtml 不实现该属性，
+    长服务器名会直接顶出卡片被硬切掉（旧 Linux 机器上的表现就是这个）。
+    这里在 Python 侧先截断，任何渲染器下都不会溢出。
+    """
+    s = "" if text is None else str(text)
+    if len(s) <= length:
+        return s
+    return s[: max(1, length - 3)] + "..."
+
+
 def _get_env() -> Environment:
     global _template_env
     if _template_env is None:
@@ -33,6 +46,7 @@ def _get_env() -> Environment:
             enable_async=True,
             autoescape=True,
         )
+        _template_env.filters["clip"] = _clip
     return _template_env
 
 

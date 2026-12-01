@@ -12,10 +12,14 @@
             /* litehtml：竖版背景图（内置 background.jpg 是 1196x1920）用
                ``auto 100% + repeat-x`` 时，图片先按「页面高度」等比缩放，
                再沿水平方向平铺——宽页面上会出现同一张图的 3 份拷贝。
-               改成 cover 单张铺满（裁切不重复）；background-color 要在
-               简写之后声明，否则会被简写重置成 transparent。 */
-            background: url('{{ bg_url }}') center top / cover no-repeat;
+               改成 cover 单张铺满（裁切不重复）。
+               这里故意拆成长写：旧版 litehtml 不认 ``background: url() / cover``
+               这种带斜杠的简写，会整条丢弃退成纯色；长写它能逐条应用。 */
             background-color: #23232b;
+            background-image: url('{{ bg_url }}');
+            background-repeat: no-repeat;
+            background-position: center top;
+            background-size: cover;
         }
     </style>
 </head>
@@ -31,35 +35,31 @@
                 <div class="server-row">
                 {% for server in row %}
                 <div class="server-card">
+                    {# 名字在 Python 侧按字符数截断（clip 过滤器），不依赖
+                       text-overflow:ellipsis——旧版 litehtml 不实现该属性，
+                       长名字会直接顶出卡片被硬切掉。 #}
                     <div class="server-name" title="{{ server.server.server_name }}">
-                        {{ server.command }}{{ server.id_ }}:{{ server.name | default(server.server.server_name) }}
+                        {{ (server.command ~ server.id_ ~ ':' ~ (server.name or server.server.server_name)) | clip(23) }}
                     </div>
 
-                    <div class="map-name">
-                        <span>🌎️</span>
-                        <span>{{ server.server.map_name }}</span>
-                        <label class="switch">
-                            <input class="checkbox" type="checkbox" {% if server.enabled %} checked {% endif %} />
-                            <span
-                                class="slider round {% if server.server.player_count >= server.server.max_players %} locked {% endif %}">
-                                <span
-                                    class="lock {% if server.server.player_count >= server.server.max_players %} locked {% endif %}"></span>
-                                <span
-                                    class="status_text {% if server.server.max_players == 0 %}error{% elif server.server.player_count == 0 %}none{% elif server.server.player_count / server.server.max_players < 0.5 %}lack{% elif server.server.player_count >= server.server.max_players %}full{% else %}not_full{% endif %}">
-                                    {% if server.server.max_players == 0 %}
-                                    错误
-                                    {% elif server.server.player_count == 0 %}
-                                    无人
-                                    {% elif server.server.player_count / server.server.max_players < 0.5 %} 缺人 {% elif
-                                        server.server.player_count>= server.server.max_players
-                                        %}
-                                        已满
-                                        {% else %}
-                                        未满
-                                        {% endif %}
-                                </span>
-                            </span>
-                        </label>
+                    {# 地图名与状态胶囊分成两行独立元素：不再把胶囊塞进
+                       <label><span slider><span lock> 的嵌套结构里。旧版 litehtml
+                       对这种「行内元素里再套 inline-block + 背景色」的支持不一致，
+                       会把整段背景块丢掉（表现为旧机器上完全没有彩色胶囊）。
+                       状态文字也从行内 span 改成块级 div，背景色不依赖 inline-block。 #}
+                    <div class="map-name">{{ server.server.map_name }}</div>
+                    <div class="status_line">
+                        {% if server.server.max_players == 0 %}
+                        <span class="status_text error">错误</span>
+                        {% elif server.server.player_count == 0 %}
+                        <span class="status_text none">无人</span>
+                        {% elif server.server.player_count / server.server.max_players < 0.5 %}
+                        <span class="status_text lack">缺人</span>
+                        {% elif server.server.player_count >= server.server.max_players %}
+                        <span class="status_text full">已满</span>
+                        {% else %}
+                        <span class="status_text not_full">未满</span>
+                        {% endif %}
                     </div>
 
                     <div class="player-list">
@@ -75,22 +75,21 @@
                     {% endfor %}
 
                     <div class="players">
+                        {# 原本这里用 🔴🟢🟡🔵 表示状态，只有装了 emoji 字体的机器才画得出来，
+                           旧 Linux 上没有 emoji 字体就整块消失（图上人数前一片空白）。
+                           改成只用颜色区分、不再依赖任何特殊字形。 #}
                         <span class="status-indicator">
-                            {% if server.server.player_count >= 0 %}
                             {% if server.server.max_players == 0 %}
-                            <span class="offline">🔴</span>
-                            {% elif server.server.player_count / server.server.max_players < 0.5 %} <span
-                                class="online">🟢</span>
-                        {% elif server.server.player_count >= server.server.max_players %}
-                        <span class="warning">🟡</span>
-                        {% else %}
-                        <span class="online">🔵</span>
-                        {% endif %}
-                        <span class="player-count">{{ server.server.player_count }}/{{ server.server.max_players
-                            }}</span>
-                        {% else %}
-                        <span class="offline">🔴 错误</span>
-                        {% endif %}
+                            <span class="player-count offline">{{ server.server.player_count }}/{{ server.server.max_players }} 错误</span>
+                            {% elif server.server.player_count == 0 %}
+                            <span class="player-count offline">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
+                            {% elif server.server.player_count / server.server.max_players < 0.5 %}
+                            <span class="player-count online">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
+                            {% elif server.server.player_count >= server.server.max_players %}
+                            <span class="player-count warning">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
+                            {% else %}
+                            <span class="player-count online">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
+                            {% endif %}
                         </span>
 
                         <span class="server-meta">
@@ -102,7 +101,6 @@
                                 <img src="vac.png" alt="VAC保护">
                             </span>
                             {% endif %}
-                        </span>
                         </span>
                     </div>
                 </div>

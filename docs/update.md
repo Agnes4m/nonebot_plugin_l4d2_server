@@ -2,6 +2,37 @@
 
 ## 更新记录
 
+### 未发布
+
+#### 修复：服务器列表出图在旧渲染器上排版错乱
+
+旧版 litehtml（随老版本 `nonebot-plugin-htmlkit` 带下来、或发行版自带的更老
+lib）有几处 CSS 支持缺口，表现在 `云` 这类服务器列表图上：
+
+- 状态胶囊（无人 / 缺人 / 未满 / 已满）整块不见；
+- 地图名从居中变成贴右对齐；
+- 长服务器名不出现省略号，直接顶出卡片被硬切；
+- 人数与平台 / VAC 图标整排消失。
+
+三处改动让模板不再依赖这些能力，新旧渲染器出图一致：
+
+- `render/server_list.py` 新增 `_clip()` 并注册为 Jinja2 的 `clip` 过滤器。
+  `text-overflow: ellipsis` 旧版 litehtml 不实现，改在 Python 侧按字符数截断，
+  尾部补 `...`；服务器名（23 字符）和玩家名（沿用原长度）都用它。
+- `render/templates/normal.html` 把状态胶囊从
+  `<label class="switch"><span class="slider"><span class="lock"><span class="status_text">`
+  四层嵌套里提出来，作为独立的 `<div class="status_line">` 一行；同时删掉
+  🌎 / 🔴🟢🟡🔵 等 emoji 字形依赖（没有 emoji 字体的机器上这些会整块消失），
+  改成纯颜色区分。
+- `render/templates/style.css` 去掉 `.switch` / `.slider` / `.lock` 等已无引用的
+  规则，把 `.server-meta` 的 `float: right` 换成 `display: inline-block`（旧版
+  litehtml 在 float 容器里再 float 右对齐的 `<img>` 会把图标整个丢掉），
+  并删掉重复的 `.server-meta` 定义。
+
+验证：用 `nonebot-plugin-htmlkit==0.1.0rc1`（当前最低可用版本的上一代）和
+`0.1.0rc5` 分别渲染同一组数据，两者排版一致（三列卡片、彩色胶囊、名字省略号、
+图标在位）。
+
 ### 1.4.2
 
 #### 修复：`SUPERUSER` 权限配置拼写错误，导致所有管理指令失效
