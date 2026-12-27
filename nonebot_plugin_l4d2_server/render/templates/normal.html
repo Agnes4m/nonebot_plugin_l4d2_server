@@ -30,6 +30,11 @@
 <h1>{{ heading }}</h1>
 {% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
 
+            {% if servers %}
+            <div class="page-summary">
+                本页在线 {{ servers|length }} 台　玩家 {{ servers|sum(attribute="server.player_count") }}/{{ servers|sum(attribute="server.max_players") }} 人
+            </div>
+            {% endif %}
             <div class="server-grid">
                 {% for row in servers|batch(3) %}
                 <div class="server-row">
@@ -62,6 +67,14 @@
                         {% endif %}
                     </div>
 
+                    {% set capacity = server.server.max_players %}
+                    {% set count = server.server.player_count %}
+                    {% if capacity > 0 %}
+                    {% set percent = [100, (100 * count / capacity)|round|int]|min %}
+                    <div class="occupancy">
+                        <div class="occupancy-fill{% if count >= capacity %} at-capacity{% endif %}" style="width: {{ percent }}%"></div>
+                    </div>
+                    {% endif %}
                     <div class="player-list">
                         {% set player_count = server.player|length %}
                         {% for i in range(max_count) %}

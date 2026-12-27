@@ -7,7 +7,7 @@
 
 <div align="center">
 
-# nonebot_plugin_l4d2_server 1.4.2
+# nonebot_plugin_l4d2_server 1.4.3
 
 _✨Nonebot & Left 4 Dead 2 server 操作 ✨_
 

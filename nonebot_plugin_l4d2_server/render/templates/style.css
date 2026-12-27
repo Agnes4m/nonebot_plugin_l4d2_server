@@ -55,6 +55,32 @@ h1 {
     overflow: hidden;
 }
 
+.page-summary {
+    margin: 0 0 14px;
+    padding: 8px;
+    background-color: #203748;
+    color: #f3faff;
+    text-align: center;
+    font-size: 16px;
+    border-radius: 6px;
+}
+
+.occupancy {
+    margin-top: 7px;
+    background-color: #d6e1e6;
+    border-radius: 3px;
+    overflow: hidden;
+}
+
+.occupancy-fill {
+    height: 5px;
+    background-color: #148473;
+}
+
+.occupancy-fill.at-capacity {
+    background-color: #c45c20;
+}
+
 .server-card {
     background-color: rgba(255, 255, 255, 0.85);
     border: 1px solid #e0e3e7;
