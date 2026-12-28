@@ -20,7 +20,12 @@ from typing import Iterable
 import aiofiles
 from nonebot.log import logger
 
-from .consts import LEGACY_GROUP_SUBDIR, LEGACY_URL_FILENAME, NON_GROUP_FILENAMES
+from .consts import (
+    DEFAULT_GAME_PORT,
+    LEGACY_GROUP_SUBDIR,
+    LEGACY_URL_FILENAME,
+    NON_GROUP_FILENAMES,
+)
 from .http_helpers import split_maohao
 
 
@@ -85,6 +90,9 @@ def _coerce_ip(entry: object) -> str:
         ip = entry.get("ip")
         if isinstance(ip, str) and ip.strip():
             return ip.strip()
+    if isinstance(entry, dict):
+        host = str(entry.get("host") or "").strip()
+        return f"{host}:{entry.get('port') or DEFAULT_GAME_PORT}" if host else ""
     host = getattr(entry, "host", None)
     port = getattr(entry, "port", None)
     if host and port:
@@ -100,13 +108,13 @@ def _normalize_server_entry(
 ) -> dict | None:
     """把原始条目归一为 ``{id, ip, host, port}``。
 
-    优先保留已有 ``id``；缺失时按 ``max(max_existing_id, idx)`` 续号。
+    优先保留已有 ``id``；缺失时按 ``max(max_existing_id+1, idx)`` 续号。
     """
     if isinstance(entry, str):
         ip = entry.strip()
         if not ip:
             return None
-        new_id = max(max_existing_id, idx)
+        new_id = max(max_existing_id + 1, idx)
         host, port = split_maohao(ip)
         return {"id": str(new_id), "ip": ip, "host": host, "port": port}
 
@@ -122,7 +130,7 @@ def _normalize_server_entry(
         except (TypeError, ValueError):
             existing_id = 0
         if existing_id <= 0:
-            existing_id = max(max_existing_id, idx)
+            existing_id = max(max_existing_id + 1, idx)
         one["id"] = str(existing_id)
         if not one.get("host") or not one.get("port"):
             host, port = split_maohao(ip)
@@ -200,11 +208,12 @@ class ServerRegistry:
 
     def remove_group(self, name: str) -> bool:
         """Remove ``name`` entirely. Returns True if it was present."""
+        existed = name in self._commands or name in self._groups
         if name in self._groups:
             del self._groups[name]
         self._commands.discard(name)
         self._aliases.discard(name)
-        return name in self._commands
+        return existed
 
     def get_server(self, name: str, identifier: str | int) -> dict | None:
         """按 id 或 ip 查组内单服；找不到返回 None。"""
@@ -255,20 +264,6 @@ class ServerRegistry:
         if entry is not None:
             await self.load_all()
         return entry
-
-    def all_json_filenames(self) -> list[str]:
-        """Filenames (without .json) of all per-group files (excludes legacy)."""
-        names: list[str] = []
-        seen: set[str] = set()
-        for path, is_single in _iter_server_files():
-            if is_single:
-                continue
-            stem = path.stem
-            if stem in seen:
-                continue
-            seen.add(stem)
-            names.append(stem)
-        return names
 
     def scan_commands(self) -> None:
         """Populate ``_commands`` from filenames only, no server data loaded."""

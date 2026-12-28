@@ -16,6 +16,8 @@ from pathlib import Path
 from nonebot.log import logger
 
 from ..consts import LEGACY_GROUP_SUBDIR, LEGACY_URL_FILENAME
+from ..registry import _normalize_server_entry
+from ..store import pages, transaction
 
 
 def _looks_like_url_map(payload: object) -> bool:
@@ -48,8 +50,46 @@ def _legacy_group_dir() -> Path:
 
 def migrate_legacy_layout() -> None:
     """Idempotently migrate legacy storage layouts. Safe to call repeatedly."""
-    _migrate_legacy_url_file()
+    transaction.recover(_primary_dir())
     _migrate_legacy_group_dir()
+    _migrate_cached_sources()
+    _migrate_legacy_url_file()
+
+
+def _migrate_cached_sources() -> None:
+    """Import 1.1.x source/cache pairs without adopting manual groups."""
+    root = _primary_dir()
+    cfg = root / "config.json"
+    cache = root / "sourceban-cache.json"
+    if not cfg.is_file() and not cache.is_file():
+        return
+    source = cfg if cfg.is_file() else _legacy_url_file()
+    try:
+        urls = json.loads(source.read_bytes()) if source.is_file() else {}
+        if urls and not _looks_like_url_map(urls):
+            return
+        rows = json.loads(cache.read_bytes()) if cache.is_file() else {}
+        if not isinstance(rows, dict) or not isinstance(urls, dict):
+            return
+        current = pages.read_pages()
+        for tag, url in urls.items():
+            if tag in current or transaction.group_file(root, tag).exists():
+                continue
+            records = rows.get(tag, [])
+            if isinstance(records, list) and records:
+                items = _legacy_items(records)
+                if items:
+                    current[tag] = url
+                    transaction.commit(root, tag, {tag: items}, current)
+                    continue
+            current[tag] = url
+        transaction.atomic(pages.pages_file(), transaction.encode(current))
+        if source.is_file():
+            _rename_to_backup(source)
+        if cache.is_file():
+            _rename_to_backup(cache)
+    except (OSError, ValueError) as exc:
+        logger.warning(f"旧服组缓存迁移失败，已保留原文件: {exc}")
 
 
 def _migrate_legacy_url_file() -> None:
@@ -64,35 +104,47 @@ def _migrate_legacy_url_file() -> None:
         return
 
     if _looks_like_url_map(payload):
-        _merge_url_map_into_pages(payload)
+        try:
+            _merge_url_map_into_pages(payload)
+        except (ValueError, OSError) as exc:
+            logger.warning(f"保留旧配置，合并失败: {exc}")
+            return
         _rename_to_backup(legacy_url)
         return
 
     if _looks_like_servers(payload):
         assert isinstance(payload, dict)
-        _split_servers_into_per_tag_files(payload)
+        try:
+            _split_servers_into_per_tag_files(payload)
+        except (ValueError, OSError) as exc:
+            logger.warning(f"保留旧配置，迁移失败: {exc}")
+            return
         _rename_to_backup(legacy_url)
 
 
 def _merge_url_map_into_pages(entries: dict) -> None:
     """Merge ``{tag: url}`` entries into ``sb_pages.json``."""
-    from ..store.pages import (
-        load_pages,
-        save_pages,
-    )
-
-    async def go() -> None:
-        pages = await load_pages()
-        for tag, url in entries.items():
-            tag = str(tag).strip()
-            if tag and url and url.strip():
-                pages[tag] = url.strip()
-        await save_pages(pages)
-
-    import asyncio
-
-    asyncio.run(go())
+    current = pages.read_pages()
+    for tag, url in entries.items():
+        if (
+            tag.strip()
+            and url.strip()
+            and not transaction.group_file(_primary_dir(), tag).exists()
+        ):
+            current.setdefault(tag.strip(), url.strip())
+    transaction.atomic(pages.pages_file(), transaction.encode(current))
     logger.success(f"已将 {len(entries)} 个 URL 映射合并到 sb_pages.json")
+
+
+def _legacy_items(servers: list) -> list[dict]:
+    items = []
+    highest = 0
+    for idx, raw in enumerate(servers, 1):
+        entry = _normalize_server_entry(raw, idx, max_existing_id=highest)
+        if entry:
+            highest = max(highest, int(entry["id"]))
+            items.append(entry)
+    return items
 
 
 def _split_servers_into_per_tag_files(entries: dict) -> None:
@@ -102,21 +154,13 @@ def _split_servers_into_per_tag_files(entries: dict) -> None:
     for tag, servers in entries.items():
         if not isinstance(tag, str) or not isinstance(servers, list):
             continue
-        target = primary / f"{tag}.json"
+        target = transaction.group_file(primary, tag)
         if target.exists():
             continue
-        items: list[dict] = []
-        for idx, srv in enumerate(servers, start=1):
-            if isinstance(srv, str) and srv.strip():
-                items.append({"id": str(idx), "ip": srv.strip()})
-            elif isinstance(srv, dict) and isinstance(srv.get("ip"), str):
-                items.append({"id": str(idx), "ip": srv["ip"].strip()})
+        items = _legacy_items(servers)
         if not items:
             continue
-        target.write_text(
-            json.dumps({tag: items}, ensure_ascii=False, indent=4),
-            encoding="utf-8",
-        )
+        transaction.atomic(target, transaction.encode({tag: items}))
         migrated += 1
     if migrated:
         logger.success(f"已从旧版 l4d2.json 迁移 {migrated} 个服务器组")
@@ -129,6 +173,15 @@ def _migrate_legacy_group_dir() -> None:
     primary = _primary_dir()
     moved = 0
     for old_file in legacy_group.glob("*.json"):
+        if old_file.name == "l4d2.json":
+            try:
+                payload = json.loads(old_file.read_bytes())
+                if _looks_like_servers(payload):
+                    _split_servers_into_per_tag_files(payload)
+                    _rename_to_backup(old_file)
+            except (ValueError, OSError) as exc:
+                logger.warning(f"旧手写组保留在原处: {exc}")
+            continue
         target = primary / old_file.name
         if target.exists():
             continue
@@ -148,6 +201,10 @@ def _migrate_legacy_group_dir() -> None:
 
 def _rename_to_backup(path: Path) -> None:
     backup = path.with_suffix(path.suffix + ".bak")
+    index = 1
+    while backup.exists():
+        backup = path.with_suffix(f"{path.suffix}.bak.{index}")
+        index += 1
     try:
         path.rename(backup)
     except OSError as exc:

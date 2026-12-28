@@ -2,34 +2,13 @@
 
 from __future__ import annotations
 
-import math
-from base64 import b64encode
 from io import BytesIO
 
-import aiofiles
 from nonebot.log import logger
 from PIL import Image, ImageDraw
 
 from ..consts import JPEG_QUALITY
 from .fonts import core_font
-
-
-def crop_center_img(img: Image.Image, target_w: int, target_h: int) -> Image.Image:
-    """Resize-then-center-crop ``img`` to the given dimensions."""
-    based_scale = "%.3f" % (target_w / target_h)
-    w, h = img.size
-    scale_f = "%.3f" % (w / h)
-    new_w = math.ceil(target_h * float(scale_f))
-    new_h = math.ceil(target_w / float(scale_f))
-    if scale_f > based_scale:
-        resized = img.resize((new_w, target_h), Image.Resampling.LANCZOS)
-        x1 = int(new_w / 2 - target_w / 2)
-        x2 = int(new_w / 2 + target_w / 2)
-        return resized.crop((x1, 0, x2, target_h))
-    resized = img.resize((target_w, new_h), Image.Resampling.LANCZOS)
-    y1 = int(new_h / 2 - target_h / 2)
-    y2 = int(new_h / 2 + target_h / 2)
-    return resized.crop((0, y1, target_w, y2))
 
 
 def draw_center_text_by_line(
@@ -99,20 +78,6 @@ async def text2pic(text: str, max_size: int = 800, font_size: int = 24) -> bytes
     )
     img = img.crop((0, 0, max_size, int(y + 55)))
     return await convert_img(img)
-
-
-async def to_base64(img_or_path) -> str:
-    """Convert PIL image or path to ``base64://...`` string."""
-    from pathlib import Path
-
-    if isinstance(img_or_path, bytes):
-        return f"base64://{b64encode(img_or_path).decode()}"
-
-    if isinstance(img_or_path, Image.Image):
-        return f"base64://{b64encode(await convert_img(img_or_path)).decode()}"
-
-    async with aiofiles.open(Path(img_or_path), "rb") as f:
-        return f"base64://{b64encode(await f.read()).decode()}"
 
 
 async def convert_duration(duration: float) -> str:

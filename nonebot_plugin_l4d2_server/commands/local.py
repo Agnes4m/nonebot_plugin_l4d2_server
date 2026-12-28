@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import contextlib
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
-from nonebot.adapters import Event, Message
-from nonebot.matcher import Matcher
+from nonebot.adapters import Message
 from nonebot.params import CommandArg
 from nonebot.plugin import on_command
 from nonebot_plugin_alconna import File, UniMessage
@@ -90,12 +90,11 @@ def _resolve_vpk(addons: "Path", index: int, *, action: str) -> str:
     vpk_list = svc_local.list_vpk_files(addons)
     if not vpk_list:
         raise L4NotFoundError(f"未找到可{action}的VPK文件")
-    try:
-        return vpk_list[index - 1]
-    except IndexError as exc:
+    if not 1 <= index <= len(vpk_list):
         raise L4InvalidInputError(
             f"{action}失败：输入的地图序号无效（1-{len(vpk_list)}）",
-        ) from exc
+        )
+    return vpk_list[index - 1]
 
 
 async def _reply_error(exc: L4Error) -> None:
@@ -128,25 +127,31 @@ async def _() -> None:
         if msg is None:
             raise L4InvalidInputError("操作已超时，已取消")
 
-        files = msg.get(File)
+        files = UniMessage.of(msg).get(File)
         if files:
             url = files[0].url
             name = files[0].name
         elif text := msg.extract_plain_text().strip():
             if text.startswith(("http://", "https://")):
-                url, name = text, text.split("/")[-1]
+                url, name = text, unquote(urlsplit(text).path.split("/")[-1])
             else:
                 raise L4InvalidInputError("请输入有效的下载链接")
         else:
             raise L4InvalidInputError("请发送文件或下载链接")
 
+        if not name or not url:
+            raise L4InvalidInputError("无法读取文件名或下载地址，请改发直链")
         addons = _require_addons()
     except L4Error as exc:
         await _reply_error(exc)
         return
 
     await l4_map_upload.send("已收到文件,开始下载")
-    new_files = await svc_local.download_and_extract(addons, name, url)
+    try:
+        new_files = await svc_local.download_and_extract(addons, name, url)
+    except L4Error as exc:
+        await _reply_error(exc)
+        return
     if new_files:
         msg_lines = "解压成功,新增以下几个vpk文件\n" + "\n".join(
             f"{i + 1}、{n}" for i, n in enumerate(new_files)
@@ -154,42 +159,32 @@ async def _() -> None:
         await UniMessage.text(msg_lines).finish()
     else:
         await UniMessage.text(
-            "你可能上传了相同的文件,或者解压失败了",
+            "没有新增有效 VPK，已跳过同名文件",
         ).finish()
 
 
-def _parse_change_args(
-    matcher: Matcher,
-    raw: str,
-    *,
-    is_delete: bool,
-) -> tuple[int, str] | None:
-    raw = raw.strip()
-    if raw == "0":
+async def _parse_change_args(raw: str, *, is_delete: bool) -> tuple[int, str] | None:
+    if not raw.strip():
+        hint = "地图序号" if is_delete else "地图序号和新名称，以空格隔开"
+        response = await prompt(f"请输入{hint}，回复 0 取消", timeout=60)
+        raw = response.extract_plain_text() if response else "0"
+    parts = raw.strip().split(maxsplit=1)
+    if parts == ["0"]:
+        await UniMessage.text("已取消操作").send()
         return None
-    if not raw:
-        prompt_text = (
-            "请输入要删除的地图序号"
-            if is_delete
-            else "请输入修改的地图序号和地图名称，以空格隔开，回复0取消"
-        )
-        matcher.pause(prompt_text)
+    if (
+        len(parts) != (1 if is_delete else 2)
+        or not parts[0].isdecimal()
+        or len(parts[0]) > 9
+    ):
+        await UniMessage.text("参数无效，请检查地图序号和名称").send()
         return None
-    if is_delete:
-        if not raw.isdigit():
-            matcher.pause("请输入要删除的地图序号")
-        return int(raw), ""
-    parts = raw.split(" ", maxsplit=1)
-    if len(parts) != 2 or not parts[0].isdigit():
-        matcher.pause("请正确输入修改的地图序号和地图名称，以空格隔开，回复0取消")
-        return None
-    return int(parts[0]), parts[1]
+    return int(parts[0]), "" if is_delete else parts[1]
 
 
 @l4_map_change.handle()
-async def _(matcher: Matcher, event: Event, args: Message = CommandArg()) -> None:
-    arg = args.extract_plain_text() or event.get_plaintext()
-    parsed = _parse_change_args(matcher, arg, is_delete=False)
+async def _(args: Message = CommandArg()) -> None:
+    parsed = await _parse_change_args(args.extract_plain_text(), is_delete=False)
     if not parsed:
         return
     index, new_name = parsed
@@ -205,17 +200,25 @@ async def _(matcher: Matcher, event: Event, args: Message = CommandArg()) -> Non
 
 
 @l4_map_delete.handle()
-async def _(matcher: Matcher, event: Event, args: Message = CommandArg()) -> None:
-    arg = args.extract_plain_text() or event.get_plaintext()
-    parsed = _parse_change_args(matcher, arg, is_delete=True)
+async def _(args: Message = CommandArg()) -> None:
+    parsed = await _parse_change_args(args.extract_plain_text(), is_delete=True)
     if not parsed:
         return
     index, _ = parsed
     try:
         _require_local_paths()
         addons = _require_addons()
-        old = _resolve_vpk(addons, index, action="删除")
-        success = await svc_local.delete_vpk(addons, old)
+        item = svc_local.snapshot(addons, index)
+        old = item.name
+        reply = await prompt(
+            f"服务器 {config.l4_map_index + 1} · {addons.parent.parent.name}\n地图 {index} · {old} · {item.size:,} 字节\n60 秒内回复「确认删除」，其他回复或超时取消。",
+            timeout=60,
+        )
+        answer = reply.extract_plain_text().strip() if reply else ""
+        if answer != "确认删除" or addons != _require_addons():
+            await UniMessage.text("已取消删除").finish()
+            return
+        success = await svc_local.confirm_delete(addons, index, item, answer)
     except L4Error as exc:
         await _reply_error(exc)
         return

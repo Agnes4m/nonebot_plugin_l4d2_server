@@ -1,214 +1,156 @@
 {
-  "基础服务": {
-    "desc": "无需任何权限",
-    "data": [
-      {
-        "name": "l4创意工坊",
-        "desc": "从创意工坊下载地图到本地服务器",
-        "eg": "l4创意工坊 123456",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "(组)",
-        "desc": "返回组内有人的服务器",
-        "eg": "云",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "(组)全",
-        "desc": "返回组内全部服务器",
-        "eg": "云全",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "(组)(id)",
-        "desc": "查询单服；离线登记恢复提醒",
-        "eg": "云1",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "l4查找(组)(玩家)",
-        "desc": "查询用户所在服务器状态",
-        "eg": "l4查找 云 爱丽数码",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "l4全服",
-        "desc": "返回可以查询的所有服务器组",
-        "eg": "l4全服",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "l4热力图",
-        "desc": "整组按星期/小时看在线人数",
-        "eg": "l4热力图 云 7",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "l4趋势",
-        "desc": "整组在线人数折线图，看几点人多",
-        "eg": "l4趋势 云 7",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      },
-      {
-        "name": "l4热门地图",
-        "desc": "组内地图热度排行",
-        "eg": "l4热门地图 云 7",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      }
+  "玩家": [
+    [
+      "查服与找人",
+      [
+        [
+          "云",
+          "只看有人的服务器"
+        ],
+        [
+          "云全",
+          "查看整组，包括空服"
+        ],
+        [
+          "云1",
+          "查看 1 号服和玩家名单"
+        ],
+        [
+          "l4全服 2",
+          "查看全服统计第 2 页"
+        ],
+        [
+          "l4查找 云 小明",
+          "在云组查找玩家"
+        ],
+        [
+          "connect 127.0.0.1:27015",
+          "按地址查询单服"
+        ]
+      ]
+    ],
+    [
+      "群聊订阅",
+      [
+        [
+          "l4收藏 云 1",
+          "订阅 1 号服状态变化"
+        ],
+        [
+          "l4收藏列表",
+          "查看本群订阅"
+        ],
+        [
+          "l4取关 云 1",
+          "取消本群订阅"
+        ]
+      ]
+    ],
+    [
+      "历史与地图",
+      [
+        [
+          "l4趋势 云 7",
+          "近 7 天在线人数走势"
+        ],
+        [
+          "l4热力图 云 7",
+          "查看每周活跃时段"
+        ],
+        [
+          "l4热门地图 云 7",
+          "近 7 天地图排行"
+        ],
+        [
+          "l4本地地图",
+          "列出已安装的地图"
+        ]
+      ]
     ]
-  },
-  "管理员服务": {
-    "desc": "管理可以使用的指令",
-    "data": [
-      {
-        "name": "l4刷新",
-        "desc": "重载存储的ip数据",
-        "eg": "l4刷新",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4本地地图",
-        "desc": "列出本地服务器已安装的地图",
-        "eg": "l4本地地图",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4本地上传",
-        "desc": "上传地图文件到本地服务器",
-        "eg": "l4本地上传",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4本地改名",
-        "desc": "重命名本地服务器地图",
-        "eg": "l4本地改名 1 新地图名",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4本地删除",
-        "desc": "删除本地服务器地图",
-        "eg": "l4本地删除 1",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      }
+  ],
+  "管理": [
+    [
+      "运行维护",
+      [
+        [
+          "l4诊断 云",
+          "检查版本、缓存和来源"
+        ],
+        [
+          "l4缓存清理",
+          "清空状态和图片缓存"
+        ],
+        [
+          "l4刷新",
+          "重载列表并刷新绑定组"
+        ],
+        [
+          "l4查看组 云",
+          "查看组内服务器状态"
+        ]
+      ]
+    ],
+    [
+      "来源与更新",
+      [
+        [
+          "l4列组",
+          "列出服组和数量"
+        ],
+        [
+          "l4来源列表",
+          "查看绑定的来源域名"
+        ],
+        [
+          "l4添加组 云 <网址>",
+          "导入新服组"
+        ],
+        [
+          "l4绑定来源 云 <网址>",
+          "绑定已有组，保留列表"
+        ],
+        [
+          "l4预览组 云",
+          "比较编号和地址变化"
+        ],
+        [
+          "l4更新组 云",
+          "替换该组的服务器列表"
+        ],
+        [
+          "l4刷新组",
+          "更新全部绑定组"
+        ],
+        [
+          "l4解绑来源 云",
+          "解绑并保留本地列表"
+        ],
+        [
+          "l4导出组 云",
+          "导出服务器数据"
+        ]
+      ]
+    ],
+    [
+      "本地地图与工坊",
+      [
+        [
+          "l4创意工坊 123456",
+          "按工坊编号下载地图"
+        ],
+        [
+          "l4本地上传",
+          "上传地图或压缩包"
+        ],
+        [
+          "l4本地改名 1 新名称",
+          "修改地图文件名"
+        ],
+        [
+          "l4本地删除 1",
+          "确认后删除地图"
+        ]
+      ]
     ]
-  },
-  "SourceBan服务": {
-    "desc": "通过网页抓取服务器信息",
-    "data": [
-      {
-        "name": "l4添加组",
-        "desc": "添加sb组网址",
-        "eg": "l4添加组 云 123.com",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4刷新组",
-        "desc": "刷新sb组网址",
-        "eg": "l4刷新组",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4列组",
-        "desc": "列出所有sb组网址",
-        "eg": "l4列组",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4删除组",
-        "desc": "删除sb组网址",
-        "eg": "l4删除组 云",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4删除页",
-        "desc": "删除sb组的分页",
-        "eg": "l4删除页 云 2",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4导出组",
-        "desc": "导出sb组网址",
-        "eg": "l4导出组 云",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      },
-      {
-        "name": "l4添加ban",
-        "desc": "添加ban记录",
-        "eg": "l4addban 玩家名 原因",
-        "need_ck": false,
-        "need_sk": true,
-        "need_admin": true
-      },
-      {
-        "name": "l4删除ban",
-        "desc": "移除ban记录",
-        "eg": "l4delban 玩家名",
-        "need_ck": false,
-        "need_sk": true,
-        "need_admin": true
-      },
-      {
-        "name": "l4查看ban",
-        "desc": "查看ban列表",
-        "eg": "l4banlist",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": true
-      }
-    ]
-  },
-  "其他服务": {
-    "desc": "一些杂项服务",
-    "data": [
-      {
-        "name": "connect",
-        "desc": "直接发送求生链接返回信息",
-        "eg": "connect 127.0.0.1:27015",
-        "need_ck": false,
-        "need_sk": false,
-        "need_admin": false
-      }
-    ]
-  }
+  ]
 }

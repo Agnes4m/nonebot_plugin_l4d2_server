@@ -36,28 +36,12 @@ class OutServer(TypedDict):
     """列表里显示的服务器名（已去掉 ``l4_name_strip_pattern`` 前缀）"""
 
 
-class AnnePlayer(TypedDict):
-    mode: str
-    name: str
-    source: str
-    playtime: str
-
-
 class AllServer(TypedDict):
     command: str
     active_server: int
     max_server: int
     active_player: int
     max_player: int
-
-
-class AnneSearch(TypedDict):
-    steamid: str
-    rank: str
-    name: str
-    score: str
-    play_time: str
-    last_time: str
 
 
 class AnnePlayerDetail(TypedDict):

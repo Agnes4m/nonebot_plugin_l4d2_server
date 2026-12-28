@@ -27,18 +27,15 @@ from __future__ import annotations
 
 import asyncio
 import time
-from pathlib import Path
 from typing import Any
 
-import aiofiles
-import ujson as json
 from nonebot import get_bot
 from nonebot.log import logger
 
 from ..api import L4API
 from ..config import config
-from ..consts import FAVORITES_FILENAME, NOTIFY_STATE_FILENAME
 from ..registry import registry
+from ..store import favorites as store
 from .errors import L4NotFoundError
 
 # 同一进程内的写锁，避免 scheduler 和用户命令同时改文件
@@ -52,69 +49,6 @@ _STATE_DEFAULT: dict[str, Any] = {
     "last_map": "",
     "fired_thresholds": [],
 }
-
-
-# ---------------- 存储路径 ----------------
-
-
-def _favorites_path() -> Path:
-    return config.data_dir / FAVORITES_FILENAME
-
-
-def _state_path() -> Path:
-    return config.data_dir / NOTIFY_STATE_FILENAME
-
-
-async def _ensure_parent(path: Path) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-
-
-# ---------------- favorites.json ----------------
-
-
-async def _load_favorites() -> list[dict]:
-    await _ensure_parent(_favorites_path())
-    p = _favorites_path()
-    if not p.is_file():
-        return []
-    async with aiofiles.open(p, "r", encoding="utf-8") as f:
-        text = await f.read()
-    try:
-        data = json.loads(text or "[]")
-        return data if isinstance(data, list) else []
-    except Exception as exc:
-        logger.warning(f"[l4] 解析 favorites.json 失败: {exc}")
-        return []
-
-
-async def _save_favorites(items: list[dict]) -> None:
-    await _ensure_parent(_favorites_path())
-    async with aiofiles.open(_favorites_path(), "w", encoding="utf-8") as f:
-        await f.write(json.dumps(items, ensure_ascii=False, indent=4) + "\n")
-
-
-# ---------------- notify_state.json ----------------
-
-
-async def _load_state() -> dict[str, dict]:
-    await _ensure_parent(_state_path())
-    p = _state_path()
-    if not p.is_file():
-        return {}
-    async with aiofiles.open(p, "r", encoding="utf-8") as f:
-        text = await f.read()
-    try:
-        data = json.loads(text or "{}")
-        return data if isinstance(data, dict) else {}
-    except Exception as exc:
-        logger.warning(f"[l4] 解析 notify_state.json 失败: {exc}")
-        return {}
-
-
-async def _save_state(state: dict[str, dict]) -> None:
-    await _ensure_parent(_state_path())
-    async with aiofiles.open(_state_path(), "w", encoding="utf-8") as f:
-        await f.write(json.dumps(state, ensure_ascii=False, indent=4) + "\n")
 
 
 # ---------------- 公开接口 ----------------
@@ -139,7 +73,7 @@ async def add_favorite(
         raise L4NotFoundError(f"组「{tag}」服务器 {server_id} 的 host/port 缺失")
 
     async with _write_lock:
-        items = await _load_favorites()
+        items = await store.load_favorites()
         for it in items:
             if (
                 it.get("tag") == tag
@@ -157,7 +91,7 @@ async def add_favorite(
             "created_at": int(time.time()),
         }
         items.append(new_item)
-        await _save_favorites(items)
+        await store.save_favorites(items)
         return new_item
 
 
@@ -171,7 +105,7 @@ async def remove_favorite(
     仅删除当前群对应的条目；其他群的订阅不受影响。
     """
     async with _write_lock:
-        items = await _load_favorites()
+        items = await store.load_favorites()
         new_items = [
             it
             for it in items
@@ -183,13 +117,13 @@ async def remove_favorite(
         ]
         if len(new_items) == len(items):
             return False
-        await _save_favorites(new_items)
+        await store.save_favorites(new_items)
         return True
 
 
 async def list_favorites(target_group_id: int | None = None) -> list[dict]:
     """列出收藏。``target_group_id=None`` 时返回所有群的收藏。"""
-    items = await _load_favorites()
+    items = await store.load_favorites()
     if target_group_id is None:
         return items
     return [
@@ -204,7 +138,7 @@ async def update_notify_target(
 ) -> bool:
     """把收藏的推送目标改成新群号。仅匹配一条最早记录；其他群订阅保持不动。"""
     async with _write_lock:
-        items = await _load_favorites()
+        items = await store.load_favorites()
         matched = False
         for it in items:
             if (
@@ -216,7 +150,7 @@ async def update_notify_target(
                 matched = True
         if not matched:
             return False
-        await _save_favorites(items)
+        await store.save_favorites(items)
         return True
 
 
@@ -277,7 +211,7 @@ async def run_favorite_check(bot: Any | None = None) -> None:
     """
     from . import history
 
-    items = await _load_favorites()
+    items = await store.load_favorites()
     if not items:
         return
 
@@ -315,21 +249,11 @@ async def run_favorite_check(bot: Any | None = None) -> None:
             "max_players": max_players,
             "last_check_at": now_ts,
         }
-        # 顺带落 SQLite，给热力图 / Wipe 检测 / 阈值通知用
-        try:
-            history.record(
-                host=host,
-                port=port,
-                server_name=server_name,
-                map_name=map_name,
-                player_count=player_count,
-                max_players=max_players,
-                ping=int(getattr(server, "ping", 0) or 0) or None,
-            )
-        except Exception as exc:
-            logger.debug(f"[l4] 写历史失败 {host}:{port}: {exc}")
 
-    state = await _load_state()
+    await history.record_batch(
+        (host, port, server) for host, port, server, _ in ordered
+    )
+    state = await store.load_state()
     by_group: dict[int, list[str]] = {}
     for it in items:
         key = f"{it['host']}:{it['port']}"
@@ -419,7 +343,7 @@ async def run_favorite_check(bot: Any | None = None) -> None:
         gid = int(it["target_group_id"])
         by_group.setdefault(gid, []).extend(lines)
 
-    await _save_state(state)
+    await store.save_state(state)
 
     if not by_group:
         return

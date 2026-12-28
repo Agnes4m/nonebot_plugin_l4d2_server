@@ -13,15 +13,10 @@ from __future__ import annotations
 
 import logging
 import sys
-import types
-from pathlib import Path
 
+import nonebot
 import pytest
-
-# Make the inner package importable as a top-level package so ``import registry``
-# and ``from nonebot_plugin_l4d2_server.api.l4d2 import L4D2Api`` both work.
-INNER = Path(__file__).parent.parent / "nonebot_plugin_l4d2_server"
-sys.path.insert(0, str(INNER))
+from nonebot.adapters.onebot.v11 import Adapter
 
 logger = logging.getLogger("l4.pytest.timing")
 
@@ -38,21 +33,12 @@ _timings: list[tuple[float, str]] = []
 _per_case_logs_enabled = True
 
 
-def _ensure_nonebot() -> None:
-    """Initialise nonebot with an empty env if not already up."""
-    if "nonebot" not in sys.modules:
-        return
-    import nonebot  # type: ignore[import-not-found]
-    from nonebot import get_driver  # type: ignore[import-not-found]
+try:
+    nonebot.get_driver()
+except ValueError:
+    nonebot.init(_env_file=None)
+    nonebot.get_driver().register_adapter(Adapter)
 
-    try:
-        get_driver()
-    except ValueError:
-        nonebot.init(env=types.SimpleNamespace(), _env_file=None)
-
-
-# Run at import time (before any test collection).
-_ensure_nonebot()
 logging.getLogger("nonebot").setLevel(logging.CRITICAL)
 
 

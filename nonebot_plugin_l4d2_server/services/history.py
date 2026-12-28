@@ -12,11 +12,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import sqlite3
 import threading
 import time
 from pathlib import Path
-from typing import Iterable
+from typing import Any, Iterable
 
 from nonebot.log import logger
 
@@ -60,6 +61,15 @@ def _conn_lazy() -> sqlite3.Connection:
     return _conn
 
 
+def close() -> None:
+    """Release the database handle before shutdown or a data directory change."""
+    global _conn
+    with _lock:
+        if _conn is not None:
+            _conn.close()
+            _conn = None
+
+
 def record(
     *,
     host: str,
@@ -74,28 +84,57 @@ def record(
     """写一条历史记录。timestamp 默认 ``time.time()``。"""
     if timestamp is None:
         timestamp = int(time.time())
+    _insert(
+        [
+            (
+                timestamp,
+                host,
+                port,
+                server_name,
+                map_name,
+                player_count,
+                max_players,
+                ping,
+            ),
+        ],
+    )
+
+
+def _insert(rows: list[tuple]) -> None:
+    if not rows:
+        return
     with _lock:
-        conn = _conn_lazy()
         try:
-            conn.execute(
-                "INSERT OR REPLACE INTO a2s_history "
-                "(timestamp, host, port, server_name, map_name, "
-                "player_count, max_players, ping) "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-                (
-                    timestamp,
-                    host,
-                    port,
-                    server_name,
-                    map_name,
-                    player_count,
-                    max_players,
-                    ping,
-                ),
-            )
-            conn.commit()
+            with _conn_lazy() as conn:
+                conn.executemany(
+                    "INSERT OR REPLACE INTO a2s_history "
+                    "(timestamp, host, port, server_name, map_name, "
+                    "player_count, max_players, ping) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    rows,
+                )
         except sqlite3.Error as exc:
-            logger.warning(f"[l4] 写历史失败 {host}:{port}: {exc}")
+            logger.warning(f"[l4] 写入 {len(rows)} 条历史记录失败：{exc}")
+
+
+async def record_batch(samples: Iterable[tuple[str, int, Any]]) -> None:
+    """One timestamp and one transaction per poll. A2S reports ping in seconds."""
+    timestamp = int(time.time())
+    rows = []
+    for host, port, server in samples:
+        ping = getattr(server, "ping", None)
+        rows.append(
+            (
+                timestamp,
+                host,
+                port,
+                str(getattr(server, "server_name", "") or ""),
+                str(getattr(server, "map_name", "") or ""),
+                int(getattr(server, "player_count", 0) or 0),
+                int(getattr(server, "max_players", 0) or 0),
+                round(ping * 1000) if ping and ping > 0 else None,
+            ),
+        )
+    await asyncio.to_thread(_insert, rows)
 
 
 def latest_map(host: str, port: int) -> str | None:
@@ -330,13 +369,3 @@ def recent_active_hosts(seconds: int) -> list[tuple[str, int]]:
             (cutoff,),
         ).fetchall()
     return [(str(r[0]), int(r[1])) for r in rows]
-
-
-def all_tracked_hosts() -> Iterable[tuple[str, int]]:
-    """返回数据库里所有出现过的 (host, port)。"""
-    with _lock:
-        conn = _conn_lazy()
-        rows = conn.execute(
-            "SELECT DISTINCT host, port FROM a2s_history",
-        ).fetchall()
-    return [(r[0], r[1]) for r in rows]

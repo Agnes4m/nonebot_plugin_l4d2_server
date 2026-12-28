@@ -10,6 +10,7 @@ from ..enable_rule import apply_enable_guard_to_existing  # noqa: E402
 from . import (  # noqa: F401
     admin,
     ban,
+    diagnostics,
     favorite,
     fuzzy_search,
     history,
@@ -26,6 +27,7 @@ apply_enable_guard_to_existing()
 __all__ = [
     "admin",
     "ban",
+    "diagnostics",
     "favorite",
     "fuzzy_search",
     "history",

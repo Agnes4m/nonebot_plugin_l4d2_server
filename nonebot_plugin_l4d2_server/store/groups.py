@@ -23,12 +23,13 @@ import re
 from pathlib import Path
 from typing import Iterable
 
-import aiofiles
 import ujson as json
 
 from ..config import config
 from ..consts import NON_GROUP_FILENAMES
 from ..http_helpers import split_maohao
+from ..registry import _coerce_ip
+from .transaction import atomic, group_file
 
 
 def groups_dir() -> Path:
@@ -38,21 +39,6 @@ def groups_dir() -> Path:
 
 async def _ensure_dir() -> None:
     groups_dir().mkdir(parents=True, exist_ok=True)
-
-
-def _coerce_ip(entry: object) -> str:
-    """从任意条目里抽 ip 字符串（无法解析返回空串）。"""
-    if isinstance(entry, str):
-        return entry.strip()
-    if isinstance(entry, dict):
-        ip = entry.get("ip")
-        if isinstance(ip, str) and ip.strip():
-            return ip.strip()
-    host = getattr(entry, "host", None)
-    port = getattr(entry, "port", None)
-    if host and port:
-        return f"{host}:{port}"
-    return ""
 
 
 def _normalize_with_existing(
@@ -128,7 +114,7 @@ def _normalize(servers: Iterable) -> list[dict]:
     return _normalize_with_existing(servers, existing=None)
 
 
-async def set_group(tag: str, servers: Iterable) -> Path:
+async def prepare_group(tag: str, servers: Iterable) -> dict:
     """写入整组（SourceBans 刷新场景）。
 
     来源有 ID 时沿用来源编号；否则已存在的 ip 沿用原 id，新增 ip 接 max+1。
@@ -137,29 +123,28 @@ async def set_group(tag: str, servers: Iterable) -> Path:
     tag = str(tag).strip()
     existing = await get_group(tag)
     items = _normalize_with_existing(servers, existing=existing)
-    content = json.dumps({tag: items}, ensure_ascii=False, indent=4)
-    path = groups_dir() / f"{tag}.json"
-    async with aiofiles.open(path, "w", encoding="utf-8") as f:
-        await f.write(content + "\n")
+    if not items:
+        raise ValueError("没有有效服务器，保留原有列表")
+    return {tag: items}
+
+
+async def set_group(tag: str, servers: Iterable) -> Path:
+    data = await prepare_group(tag, servers)
+    path = group_file(groups_dir(), tag)
+    atomic(path, (json.dumps(data, ensure_ascii=False, indent=4) + "\n").encode())
     return path
 
 
 async def get_group(tag: str) -> list[dict]:
     """读取 ``tag`` 的服务器列表；缺失返回 ``[]``。"""
     await _ensure_dir()
-    path = groups_dir() / f"{str(tag).strip()}.json"
+    path = group_file(groups_dir(), str(tag))
     if not path.is_file():
         return []
-    async with aiofiles.open(path, "r", encoding="utf-8") as f:
-        text = await f.read()
-    try:
-        data = json.loads(text or "{}")
-        if isinstance(data, dict):
-            raw = data.get(str(tag), [])
-            return raw if isinstance(raw, list) else []
-    except Exception:
-        return []
-    return []
+    data = json.loads(path.read_bytes())
+    if not isinstance(data, dict) or tag not in data or not isinstance(data[tag], list):
+        raise ValueError(f"{path.name} 格式不匹配，已停止写入")
+    return data[tag]
 
 
 async def list_servers(tag: str) -> list[dict]:
@@ -212,9 +197,8 @@ async def add_server(tag: str, ip: str) -> dict:
 
     items = [*list(existing), new_entry]
     content = json.dumps({tag: items}, ensure_ascii=False, indent=4)
-    path = groups_dir() / f"{tag}.json"
-    async with aiofiles.open(path, "w", encoding="utf-8") as f:
-        await f.write(content + "\n")
+    path = group_file(groups_dir(), tag)
+    atomic(path, (content + "\n").encode())
     return new_entry
 
 
@@ -247,11 +231,10 @@ async def remove_server(tag: str, identifier: str | int) -> bool:
     if not removed:
         return False
 
-    path = groups_dir() / f"{tag}.json"
+    path = group_file(groups_dir(), tag)
     if new_items:
         content = json.dumps({tag: new_items}, ensure_ascii=False, indent=4)
-        async with aiofiles.open(path, "w", encoding="utf-8") as f:
-            await f.write(content + "\n")
+        atomic(path, (content + "\n").encode())
     else:
         # 空组：删文件，避免遗留空壳
         if path.is_file():
@@ -299,17 +282,16 @@ async def update_server(
     if updated is None:
         return None
 
-    path = groups_dir() / f"{tag}.json"
+    path = group_file(groups_dir(), tag)
     content = json.dumps({tag: new_items}, ensure_ascii=False, indent=4)
-    async with aiofiles.open(path, "w", encoding="utf-8") as f:
-        await f.write(content + "\n")
+    atomic(path, (content + "\n").encode())
     return updated
 
 
 async def remove_group(tag: str) -> bool:
     """删除整组 JSON。返回是否原本存在。"""
     await _ensure_dir()
-    path = groups_dir() / f"{str(tag).strip()}.json"
+    path = group_file(groups_dir(), str(tag))
     if path.is_file():
         path.unlink()
         return True

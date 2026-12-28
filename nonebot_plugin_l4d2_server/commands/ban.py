@@ -39,7 +39,7 @@ l4_remove_group = on_command(
 )
 l4_remove_page = on_command(
     "l4_remove_page",
-    aliases={"l4delpage", "l4删除页"},
+    aliases={"l4delpage", "l4删除页", "l4解绑来源"},
     permission=SUPERUSER,
 )
 l4_export_group = on_command(
@@ -54,6 +54,43 @@ l4_export_groups = on_command(
 )
 
 
+l4_bind = on_command("l4绑定来源", permission=SUPERUSER)
+l4_preview = on_command("l4预览组", permission=SUPERUSER)
+l4_update = on_command("l4更新组", permission=SUPERUSER)
+
+
+@l4_bind.handle()
+async def _(args: Message = CommandArg()) -> None:
+    parts = args.extract_plain_text().strip().split()
+    if len(parts) != 2:
+        await UniMessage.text("用法：l4绑定来源 <已有组名> <URL>").finish()
+    try:
+        result = await sourceban.preview_source(*parts, bind=True)
+    except Exception as exc:
+        result = f"绑定失败：{exc}"
+    await UniMessage.text(result).finish()
+
+
+@l4_preview.handle()
+async def _(args: Message = CommandArg()) -> None:
+    tag = args.extract_plain_text().strip()
+    if not tag:
+        await UniMessage.text("用法：l4预览组 <组名>").finish()
+    try:
+        result = await sourceban.preview_source(tag)
+    except Exception as exc:
+        result = f"预览失败：{exc}"
+    await UniMessage.text(result).finish()
+
+
+@l4_update.handle()
+async def _(args: Message = CommandArg()) -> None:
+    tag = args.extract_plain_text().strip()
+    if not tag or len(tag.split()) != 1:
+        await UniMessage.text("用法：l4更新组 <组名>").finish()
+    await _refresh(tag)
+
+
 @l4_add_ban.handle()
 async def _(args: Message = CommandArg()) -> None:
     text = args.extract_plain_text().strip()
@@ -64,15 +101,26 @@ async def _(args: Message = CommandArg()) -> None:
     parts = text.split(None, 1)
     tag = parts[0]
     url = parts[1] if len(parts) > 1 else None
-    if url:
-        await pages_store.set_page(tag, url)
-    page = url or await pages_store.get_page(tag)
+    await _refresh(tag, url)
+
+
+async def _refresh(tag: str, url: str | None = None) -> None:
+    try:
+        page = url or await pages_store.get_page(tag)
+    except (ValueError, OSError) as exc:
+        await UniMessage.text(f"来源配置读写失败：{exc}").finish()
+        return
     if not page:
         await UniMessage.text(
             f"未在 sb_pages.json 找到组「{tag}」的 URL；请执行：l4addban {tag} <URL>",
         ).finish()
     try:
-        servers = await sourceban.refresh_group_from_url(tag, page)
+        servers = await sourceban.refresh_group_from_url(
+            tag,
+            page,
+            bind=bool(url),
+            tracked=not url,
+        )
     except Exception as exc:
         await UniMessage.text(f"❌ {tag} 刷新失败：{exc}").finish()
     refresh_server_command_rule()
@@ -83,7 +131,11 @@ async def _(args: Message = CommandArg()) -> None:
 
 @l4_reload_groups.handle()
 async def _() -> None:
-    pages = await pages_store.load_pages()
+    try:
+        pages = await pages_store.load_pages()
+    except (ValueError, OSError) as exc:
+        await UniMessage.text(f"来源配置读写失败：{exc}").finish()
+        return
     if not pages:
         await UniMessage.text(
             "sb_pages.json 为空，先用：l4addban <组名> <URL>",
@@ -114,8 +166,11 @@ async def _(args: Message = CommandArg()) -> None:
     tag = args.extract_plain_text().strip()
     if not tag:
         await UniMessage.text("用法：l4delgroup <组名>").finish()
-    group_deleted = await groups_store.remove_group(tag)
-    page_deleted = await pages_store.del_page(tag)
+    try:
+        group_deleted, page_deleted = sourceban.delete_group(tag)
+    except (ValueError, OSError) as exc:
+        await UniMessage.text(f"删除失败：{exc}").finish()
+        return
     if not group_deleted and not page_deleted:
         await UniMessage.text("未找到该组文件或 URL 记录").finish()
         return
@@ -136,8 +191,14 @@ async def _(args: Message = CommandArg()) -> None:
     tag = args.extract_plain_text().strip()
     if not tag:
         await UniMessage.text("用法：l4delpage <组名>").finish()
-    ok = await pages_store.del_page(tag)
-    await UniMessage.text("✅ 已删除" if ok else "未找到该组的 URL").finish()
+    try:
+        ok = await pages_store.del_page(tag)
+    except (ValueError, OSError) as exc:
+        await UniMessage.text(f"来源配置读写失败：{exc}").finish()
+        return
+    await UniMessage.text(
+        "✅ 已解绑来源，保留本地服务器列表" if ok else "未找到该组的 URL",
+    ).finish()
 
 
 def _export_lines(data: dict[str, list[dict]]) -> list[str]:

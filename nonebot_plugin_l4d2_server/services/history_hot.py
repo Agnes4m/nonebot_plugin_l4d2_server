@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import TYPE_CHECKING, Any
 
 from nonebot.log import logger
@@ -39,14 +40,15 @@ async def record_hot_servers(window: int) -> int:
     """对 ``window`` 秒内有人的服补一次采样，返回采样台数。"""
     from ..api import L4API
     from ..registry import registry
-    from .history import recent_active_hosts, record
+    from .history import recent_active_hosts, record_batch
 
     known = {
         (entry["host"], int(entry["port"]))
         for tag in registry.group_names
         for entry in registry.get(tag) or []
     }
-    hot = [ip for ip in recent_active_hosts(window) if ip in known]
+    recent = await asyncio.to_thread(recent_active_hosts, window)
+    hot = [ip for ip in recent if ip in known]
     if not hot:
         return 0
     try:
@@ -54,16 +56,9 @@ async def record_hot_servers(window: int) -> int:
     except Exception as exc:  # noqa: BLE001 - 后台任务不能往外抛
         logger.warning(f"[l4] 热服采样批量失败: {exc}")
         return 0
-    for (server, _), ip in zip(results, hot):
-        record(
-            host=ip[0],
-            port=ip[1],
-            server_name=str(getattr(server, "server_name", "") or ""),
-            map_name=str(getattr(server, "map_name", "") or ""),
-            player_count=int(getattr(server, "player_count", 0) or 0),
-            max_players=int(getattr(server, "max_players", 0) or 0),
-            ping=int(getattr(server, "ping", 0) or 0) or None,
-        )
+    await record_batch(
+        (host, port, server) for (host, port), (server, _) in zip(hot, results)
+    )
     logger.debug(f"[l4] 热服采样：{len(hot)} 台")
     return len(hot)
 

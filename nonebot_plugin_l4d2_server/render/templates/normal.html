@@ -1,142 +1,52 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
-
 <head>
-    <meta charset="UTF-8">
-    <title>已加载服务器</title>
-    <link rel="stylesheet" href="style.css">
-    <style>
-        body {
-            margin: 0;
-            font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;
-            /* litehtml：竖版背景图（内置 background.jpg 是 1196x1920）用
-               ``auto 100% + repeat-x`` 时，图片先按「页面高度」等比缩放，
-               再沿水平方向平铺——宽页面上会出现同一张图的 3 份拷贝。
-               改成 cover 单张铺满（裁切不重复）。
-               这里故意拆成长写：旧版 litehtml 不认 ``background: url() / cover``
-               这种带斜杠的简写，会整条丢弃退成纯色；长写它能逐条应用。 */
-            background-color: #23232b;
-            background-image: url('{{ bg_url }}');
-            background-repeat: no-repeat;
-            background-position: center top;
-            background-size: cover;
-        }
-    </style>
+<meta charset="utf-8">
+<title>{{ heading }}</title>
+<link rel="stylesheet" href="style.css">
+{% if bg_url %}<style>body { background-image: url('{{ bg_url }}'); }</style>{% endif %}
 </head>
-
 <body>
-    <div class="outer-frame">
-        <div class="container">
-<h1>{{ heading }}</h1>
-{% if hint %}<div class="hint">{{ hint }}</div>{% endif %}
-
-            {% if servers %}
-            <div class="page-summary">
-                本页在线 {{ servers|length }} 台　玩家 {{ servers|sum(attribute="server.player_count") }}/{{ servers|sum(attribute="server.max_players") }} 人
-            </div>
-            {% endif %}
-            <div class="server-grid">
-                {% for row in servers|batch(3) %}
-                <div class="server-row">
-                {% for server in row %}
-                <div class="server-card">
-                    {# 名字在 Python 侧按字符数截断（clip 过滤器），不依赖
-                       text-overflow:ellipsis——旧版 litehtml 不实现该属性，
-                       长名字会直接顶出卡片被硬切掉。 #}
-                    <div class="server-name" title="{{ server.server.server_name }}">
-                        {{ (server.command ~ server.id_ ~ ':' ~ (server.name or server.server.server_name)) | clip(23) }}
-                    </div>
-
-                    {# 地图名与状态胶囊分成两行独立元素：不再把胶囊塞进
-                       <label><span slider><span lock> 的嵌套结构里。旧版 litehtml
-                       对这种「行内元素里再套 inline-block + 背景色」的支持不一致，
-                       会把整段背景块丢掉（表现为旧机器上完全没有彩色胶囊）。
-                       状态文字也从行内 span 改成块级 div，背景色不依赖 inline-block。 #}
-                    <div class="map-name">{{ server.server.map_name }}</div>
-                    <div class="status_line">
-                        {% if server.server.max_players == 0 %}
-                        <span class="status_text error">错误</span>
-                        {% elif server.server.player_count == 0 %}
-                        <span class="status_text none">无人</span>
-                        {% elif server.server.player_count / server.server.max_players < 0.5 %}
-                        <span class="status_text lack">缺人</span>
-                        {% elif server.server.player_count >= server.server.max_players %}
-                        <span class="status_text full">已满</span>
-                        {% else %}
-                        <span class="status_text not_full">未满</span>
-                        {% endif %}
-                    </div>
-
-                    {% set capacity = server.server.max_players %}
-                    {% set count = server.server.player_count %}
-                    {% if capacity > 0 %}
-                    {% set percent = [100, (100 * count / capacity)|round|int]|min %}
-                    <div class="occupancy">
-                        <div class="occupancy-fill{% if count >= capacity %} at-capacity{% endif %}" style="width: {{ percent }}%"></div>
-                    </div>
-                    {% endif %}
-                    <div class="player-list">
-                        {% set player_count = server.player|length %}
-                        {% for i in range(max_count) %}
-                        {% set player = server.player[i] if i < player_count else None %} {% if player and player.name
-                            %} <div class="player-item">
-                            <span class="player-score">【{{ player.score }}】</span>
-                            <span class="player-name">{{ player.name }}</span>
-
-                    </div>
-                    {% endif %}
-                    {% endfor %}
-
-                    <div class="players">
-                        {# 原本这里用 🔴🟢🟡🔵 表示状态，只有装了 emoji 字体的机器才画得出来，
-                           旧 Linux 上没有 emoji 字体就整块消失（图上人数前一片空白）。
-                           改成只用颜色区分、不再依赖任何特殊字形。 #}
-                        <span class="status-indicator">
-                            {% if server.server.max_players == 0 %}
-                            <span class="player-count offline">{{ server.server.player_count }}/{{ server.server.max_players }} 错误</span>
-                            {% elif server.server.player_count == 0 %}
-                            <span class="player-count offline">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
-                            {% elif server.server.player_count / server.server.max_players < 0.5 %}
-                            <span class="player-count online">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
-                            {% elif server.server.player_count >= server.server.max_players %}
-                            <span class="player-count warning">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
-                            {% else %}
-                            <span class="player-count online">{{ server.server.player_count }}/{{ server.server.max_players }}</span>
-                            {% endif %}
-                        </span>
-
-                        <span class="server-meta">
-                            <span class="server-icon">
-                                <img src="{{ server.server.platform }}.png" alt="平台">
-                            </span>
-                            {% if server.server.vac_enabled %}
-                            <span class="server-icon">
-                                <img src="vac.png" alt="VAC保护">
-                            </span>
-                            {% endif %}
-                        </span>
-                    </div>
-                </div>
-            </div>
-                {% endfor %}
-                </div>
-                {% endfor %}
-        </div>
-
-        {% if offline_ids %}
-        <div class="offline-section">
-            <div class="offline-title">不在线（{{ offline_ids|length }} 台）：</div>
-            <div class="offline-list">
-                {% for sid in offline_ids %}<span class="offline-id">{{ sid }}</span>{% if not loop.last %}　{% endif %}{% endfor %}
-            </div>
-        </div>
-        {% endif %}
-
-        <div class="footer">
-            @Anges Digital &amp; Nonebot2
-        </div>
-    </div>
-    </div>
+<img class="banner" width="920" height="219" src="{{ banner }}" alt="{{ heading }}">
+{% if servers %}
+<div class="page-summary">本页在线 {{ servers|length }} 台　玩家 {{ servers|sum(attribute="server.player_count") }}/{{ servers|sum(attribute="server.max_players") }} 人　 /　 满员 {{ servers|selectattr("state","equalto","full")|list|length }} 台</div>
+{% endif %}
+<div class="list">
+{% for s in servers %}
+<div class="card">
+<table cellspacing="0" cellpadding="0">
+<tr>
+<td class="tag">{{ s.short_tag }}</td>
+<td class="details" title="{{ s.tag }}:{{ s.name }}">
+<div class="name">{{ s.short_name }}</div>
+<div class="map">{{ s.map_label }}　 ·　 {{ s.latency }}{% if s.server.vac_enabled %}　 VAC{% endif %}　 {{ {"l":"Linux","w":"Win","m":"Mac"}.get(s.server.platform,"") }}</div>
+</td>
+<td class="count">
+<div class="status_line"><span class="status_text {{ s.state }}">{{ s.label }}</span></div>
+<div class="number">{{ s.server.player_count }} / {{ s.server.max_players }}</div>
+{% if s.server.max_players > 0 %}
+{% set percent = [100, (100 * s.server.player_count / s.server.max_players)|round|int]|min %}
+<div class="occupancy"><div class="fill{% if percent == 100 %} at-capacity{% endif %}" style="width: {{ percent }}%"></div></div>
+{% endif %}
+</td>
+</tr>
+</table>
+{% if s.player %}
+<div class="roster">
+{% for pair in s.player|batch(2) %}
+<table cellspacing="0" cellpadding="0"><tr>
+{% for p in pair %}<td class="player"><b>{{ p.score }} 分</b>　{{ p.name }}</td>{% endfor %}
+</tr></table>
+{% endfor %}
+</div>
+{% endif %}
+</div>
+{% endfor %}
+{% if offline_ids %}
+<div class="offline">无响应 · {{ offline_ids|length }} 台
+<div class="ids">{{ offline_ids|join("　") }}</div></div>
+{% endif %}
+</div>
+<div class="footer">{{ hint or "发送组名和编号，查看单服详情" }}</div>
 </body>
-
 </html>

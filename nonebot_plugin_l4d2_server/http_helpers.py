@@ -69,29 +69,6 @@ async def stream_download(
                         await f.write(chunk)
 
 
-async def save_url_to_file(url: str, dest: Path) -> str | None:
-    """Download ``url`` to ``dest``. Returns status message or ``None`` on failure.
-
-    实现已修复：旧版在 ``else`` 分支里 ``return "下载完成"`` 之后还有一个永远
-    不可达的 ``return None``；现在直接单 return 路径。
-    """
-    try:
-        data = await url_to_byte(url)
-        if not data:
-            return None
-        async with aiofiles.open(dest, "wb") as f:
-            await f.write(data)
-    except Exception as exc:
-        logger.info(f"文件获取失败: {exc}")
-        return None
-    return "下载完成"
-
-
-def list_vpk(map_path: Path) -> list[str]:
-    """Return all .vpk filenames under ``map_path``."""
-    return [p.name for p in map_path.glob("*.vpk")]
-
-
 def split_maohao(msg: str) -> tuple[str, int]:
     """Parse ``host:port`` string. Defaults to port 20715 if no port given.
 

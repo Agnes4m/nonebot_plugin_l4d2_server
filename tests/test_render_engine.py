@@ -16,6 +16,13 @@ from nonebot_plugin_l4d2_server.config import config
 from nonebot_plugin_l4d2_server.render import engine, server_list
 
 
+@pytest.fixture(autouse=True)
+def isolated_render_cache():
+    server_list.clear_render_cache()
+    yield
+    server_list.clear_render_cache()
+
+
 @pytest.fixture
 def no_playwright(monkeypatch):
     """模拟没装 htmlrender 的机器。"""
@@ -191,7 +198,8 @@ async def test_render_with_playwright_uses_legacy_html_to_pic(monkeypatch):
     assert seen["template_path"] == "file:///tpl/"
     assert seen["type"] == "jpeg"
     assert seen["quality"] == 77
-    assert seen["viewport"] == {"width": 920, "height": 600}
+    assert seen["viewport"] == {"width": 920, "height": 1}
+    assert "full_page" not in seen
 
 
 async def test_render_with_playwright_uses_new_render_html(monkeypatch):
@@ -224,3 +232,28 @@ async def test_render_with_playwright_uses_new_render_html(monkeypatch):
     assert seen["base_url"] == "file:///tpl/"
     assert seen["image_format"] == "jpeg"
     assert seen["quality"] == 70
+
+
+async def test_default_image_cache_reuses_identical_pages(monkeypatch):
+    render = AsyncMock(return_value=b"jpeg")
+    monkeypatch.setattr(server_list, "_render_once", render)
+    assert await server_list._screenshot("same") == b"jpeg"
+    assert await server_list._screenshot("same") == b"jpeg"
+    render.assert_awaited_once()
+    server_list.clear_render_cache()
+    await server_list._screenshot("same")
+    assert render.await_count == 2
+
+
+def test_linux_example_matches_plugin_defaults():
+    import json
+    from pathlib import Path
+
+    from nonebot_plugin_l4d2_server.config import ConfigModel
+
+    example = Path(__file__).resolve().parents[1] / "docs" / "l4.env.example"
+    defaults = ConfigModel()
+    for line in example.read_text(encoding="utf8").splitlines():
+        key, raw = line.split("=", 1)
+        value = getattr(defaults, key.lower())
+        assert value == (raw if isinstance(value, str) else json.loads(raw)), key

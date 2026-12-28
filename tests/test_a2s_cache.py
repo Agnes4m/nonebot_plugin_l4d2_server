@@ -50,12 +50,7 @@ config_module = _load(
     "nonebot_plugin_l4d2_server.config",
     INNER_DIR / "config.py",
 )
-_load("nonebot_plugin_l4d2_server.api.models", INNER_DIR / "api" / "models.py")
-_load("nonebot_plugin_l4d2_server.api.sources", INNER_DIR / "api" / "sources.py")
-api_module = _load(
-    "nonebot_plugin_l4d2_server.api.l4d2",
-    INNER_DIR / "api" / "l4d2.py",
-)
+api_module = importlib.import_module("nonebot_plugin_l4d2_server.api.l4d2")
 
 L4D2Api = api_module.L4D2Api
 import a2s  # noqa: E402  加载 l4d2 之后才能拿到 a2s.SourceInfo
@@ -314,6 +309,24 @@ def test_ainfo_failure_skips_aplayers():
         assert ainfo_mock.await_count == 1
         assert aplayers_mock.await_count == 0, "ainfo 失败时不应再调 aplayers"
         assert results[0][0].max_players == 0
+
+
+def test_single_failure_retries_and_clears_group_negative_cache():
+    api = _fresh_api()
+    ip = ("127.0.0.1", 27015)
+    key = api._cache_key(ip)
+    api._neg_cache[key] = time.monotonic() + 60
+    responses = [ConnectionError("UDP"), None, _make_source_info()]
+    with patch.object(
+        api_module.a2s,
+        "ainfo",
+        AsyncMock(side_effect=responses),
+    ) as info:
+        for expected in (0, 0, 8, 8):
+            result = asyncio.run(api.a2s_info_batch([ip], want_players=False))
+            assert result[0][0].max_players == expected
+        assert info.await_count == 3
+        assert key not in api._neg_cache
 
 
 def test_cache_expires_after_ttl():

@@ -37,8 +37,42 @@ class ConfigModel(BaseModel):
         le=4,
         description="上传地图权限",
     )
+    l4_dns_timeout: float = Field(
+        default=1.5,
+        gt=0,
+        le=10,
+        description="同批域名解析最长等待秒数",
+    )
+    l4_dns_ttl: int = Field(
+        default=120,
+        ge=0,
+        le=3600,
+        description="域名正缓存秒数，0 仅在批内合并",
+    )
+    l4_group_timeout: float = Field(
+        default=10,
+        gt=0,
+        le=120,
+        description="每组状态和玩家查询的总预算秒数，不含渲染和发送",
+    )
+    l4_list_player_limit: int = Field(
+        default=50,
+        ge=0,
+        description="超过此服数的列表不请求玩家名，0 始终只查人数",
+    )
+    l4_stale_ttl: int = Field(
+        default=90,
+        ge=0,
+        description="整组无响应时允许带时间标记的上次结果，0 关闭",
+    )
+    l4_warm_groups: list[str] = Field(
+        default_factory=list,
+        description="主动预热的服组名，默认关闭",
+    )
+    l4_warm_interval: int = Field(default=30, ge=15, description="预热检查间隔秒数")
+    l4_simple_list: bool = Field(default=False, description="组列表直接使用简易 PIL 图")
     l4_a2s_concurrency: int = Field(
-        default=0,
+        default=8,
         ge=0,
         le=64,
         description="A2S 并发上限；0=不限（旧版行为：所有服一次性 asyncio.gather），"
@@ -68,13 +102,13 @@ class ConfigModel(BaseModel):
         "整组 67 台在并发 8 下是 4.2 秒，并发 16 下 2.2 秒",
     )
     l4_a2s_negative_ttl: int = Field(
-        default=60,
+        default=20,
         ge=0,
         description="离线服务器负缓存秒；探测失败的服在这段时间内直接跳过，"
         "不再白等超时。0=不启用。上线后最长需要这么久才会重新被查到",
     )
     l4_a2s_cache_ttl: int = Field(
-        default=15,
+        default=25,
         ge=0,
         description="A2S 结果缓存秒；0=不缓存",
     )
@@ -96,7 +130,7 @@ class ConfigModel(BaseModel):
         description="创意工坊并发下载数",
     )
     l4_render_engine: str = Field(
-        default="auto",
+        default="litehtml",
         description="服务器列表出图后端：auto / litehtml / playwright。"
         "litehtml 是内置的本地渲染（nonebot-plugin-htmlkit），无外部依赖，"
         "但在部分旧发行版上 CSS 支持不一致（状态胶囊丢失、地图名右移、emoji 变方块）；"
@@ -107,7 +141,7 @@ class ConfigModel(BaseModel):
         "显式写 playwright 但依赖缺失时打 warning 并退回 litehtml",
     )
     l4_render_timeout: float = Field(
-        default=15.0,
+        default=5.0,
         gt=0,
         description="单页出图硬上限秒（litehtml / playwright 都适用）；超时/失败/"
         "空字节时该页（及同次查询后续各页）改用纯 PIL 简易图",
@@ -120,10 +154,16 @@ class ConfigModel(BaseModel):
         "82 在文字边缘清晰度与体积之间较均衡",
     )
     l4_render_cache_ttl: int = Field(
-        default=0,
+        default=15,
         ge=0,
         description="出图结果缓存秒；0=不缓存。开启后服务器状态未变化（HTML 相同）"
         "的重复查询直接复用图片，配合 l4_a2s_cache_ttl 可省掉整轮渲染",
+    )
+    l4_text_page_size: int = Field(
+        default=15,
+        ge=1,
+        le=100,
+        description="全服及玩家查询每页条数",
     )
     l4_image_page_size: int = Field(
         default=30,

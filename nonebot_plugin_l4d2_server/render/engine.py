@@ -111,8 +111,8 @@ async def render_with_playwright(
             device_scale_factor=1,
             # 视口宽度对齐 htmlkit 的 max_width=920，否则 900px 的模板在默认
             # 1280 宽视口里会左右多出背景，两张后端出的图宽度对不上
-            viewport={"width": 920, "height": 600},
-            full_page=True,
+            # html_to_pic 内部固定全页截图，额外关键字会转给 new_page。
+            viewport={"width": 920, "height": 1},
         )
 
     # 0.8.x：render_html 返回 RenderedImage，真字节在 .data

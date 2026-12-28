@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
-import re
+import asyncio
 import time
-from functools import lru_cache
+from copy import deepcopy
 from typing import AsyncIterator, List, Optional, Tuple, cast
 
 from nonebot.log import logger
@@ -15,11 +15,38 @@ from ..http_helpers import split_maohao
 from ..messages import Sm as MsgSm
 from ..messages import split_message
 from ..registry import registry
-from ..render import render_server_card, render_server_list, render_text_card
+from ..render import render_server_card, render_server_list
+from ..render.server_card import render_simple_list
 from . import blocklist
+from .query_text import (
+    _calc_stats,
+    _format_summary,
+    _server_line,
+    display_name,
+    text_page,
+)
+
+_snapshots: dict[str, tuple[float, tuple, list]] = {}
 
 
-async def query_group_servers(group_name: str) -> List[OutServer]:
+def clear_snapshots() -> None:
+    _snapshots.clear()
+
+
+async def warm_groups() -> None:
+    for name in dict.fromkeys(config.l4_warm_groups):
+        if name in registry.group_names:
+            try:
+                await query_group_servers(name, want_players=False)
+            except Exception as exc:
+                logger.warning(f"[l4] 预热 {name} 失败 {exc!r}")
+
+
+async def query_group_servers(
+    group_name: str,
+    *,
+    want_players: bool = True,
+) -> List[OutServer]:
     """Query A2S info for every server in ``group_name``.
 
     服务器名命中 ``l4_block_keywords`` 的整台去掉，玩家名命中的只去掉该玩家；
@@ -31,7 +58,7 @@ async def query_group_servers(group_name: str) -> List[OutServer]:
 
     ip_list: List[Tuple[str, int]] = [(s["host"], int(s["port"])) for s in servers]
     # 整组查询用快扫：两轮短超时 + 离线负缓存，避免几台死服拖满整个超时。
-    results = await L4API.a2s_info_batch(ip_list, probe=True)
+    results = await L4API.a2s_info_batch(ip_list, probe=True, want_players=want_players)
 
     # Pad missing entries with empty SourceInfo for stable indexing.
     out: List[OutServer] = []
@@ -59,54 +86,76 @@ async def query_group_servers(group_name: str) -> List[OutServer]:
     return out
 
 
-@lru_cache(maxsize=4)
-def _name_prefix_re(pattern: str) -> Optional[re.Pattern[str]]:
-    if not pattern:
-        return None
-    try:
-        return re.compile(pattern)
-    except re.error as exc:
-        logger.warning(f"[l4] l4_name_strip_pattern 不是合法正则，已忽略: {exc}")
-        return None
+async def scan_groups(names: list[str], *, want_players: bool):
+    # Bound group fan-out as well as the per-endpoint A2S semaphore.
+    for start in range(0, len(names), 4):
+        batch = names[start : start + 4]
+        results = await asyncio.gather(
+            *(query_group_servers(g, want_players=want_players) for g in batch),
+            return_exceptions=True,
+        )
+        for group, servers in zip(batch, results):
+            if isinstance(servers, Exception):
+                logger.warning(f"{group} 查询失败: {servers}")
+                yield group, None
+            elif isinstance(servers, BaseException):
+                raise servers
+            else:
+                yield group, servers
 
 
-def display_name(server_name: str) -> str:
-    """列表里显示的服务器名：去掉 ``l4_name_strip_pattern`` 匹配的前缀。
-
-    默认把 ``Anne云服#57[普通药役][8特20秒]`` 显示成 ``[普通药役][8特20秒]``——
-    卡片前面已经有 ``云57:``，前缀只会把模式 / 特感信息挤成省略号。
-    去完为空时（名字只有前缀）保留原名。
-    """
-    pattern = _name_prefix_re(config.l4_name_strip_pattern)
-    if pattern is None:
-        return server_name
-    return pattern.sub("", server_name, count=1).strip() or server_name
-
-
-def _calc_stats(servers: List[OutServer]) -> Tuple[int, int, int, int]:
-    active = [s for s in servers if s["server"].max_players != 0]
-    return (
-        len(active),
-        len(servers),
-        sum(s["server"].player_count for s in active),
-        sum(s["server"].max_players for s in active),
+async def find_players(
+    name: str,
+    group: str | None,
+    page: int,
+    *,
+    plain: bool,
+) -> str | bytes:
+    names = list(registry.group_names) if group is None else [group]
+    hits = []
+    missing = 0
+    failures = 0
+    async for tag, servers in scan_groups(names, want_players=True):
+        if servers is None:
+            failures += 1
+            continue
+        for item in servers:
+            if not item["server"].max_players:
+                missing += 1
+                continue
+            matches = [
+                p.name for p in item["player"] if name.casefold() in p.name.casefold()
+            ]
+            if matches:
+                hits.append(
+                    (
+                        item,
+                        f"{tag}{item['id_']} · {item['name']} · {', '.join(matches)}",
+                    ),
+                )
+    if len(hits) == 1 and page == 1 and not plain and not missing and not failures:
+        item = hits[0][0]
+        return await get_ip_server(f"{item['host']}:{item['port']}")
+    title = f"匹配 {len(hits)} 台 · 无响应 {missing} 台 · 查询失败 {failures} 组"
+    return text_page(
+        [line for _, line in hits] or ["未找到匹配玩家"],
+        page,
+        config.l4_text_page_size,
+        title,
     )
 
 
-def _format_summary(items: List[AllServer]) -> str:
-    return "\n".join(
-        f"{s['command']} | 服务器{s['active_server']}/{s['max_server']} | "
-        f"玩家{s['active_player']}/{s['max_player']}"
-        for s in items
-        if s["max_player"]
-    )
-
-
-async def get_all_server_detail() -> str:
+async def get_all_server_detail(page: int = 1) -> str:
     """Aggregated summary across every loaded group."""
     items: List[AllServer] = []
-    for group in registry.group_names:
-        servers = await query_group_servers(group)
+    failures = []
+    async for group, servers in scan_groups(
+        list(registry.group_names),
+        want_players=False,
+    ):
+        if servers is None:
+            failures.append(f"{group} | 查询失败")
+            continue
         if not servers:
             continue
         active, total, active_p, max_p = _calc_stats(servers)
@@ -122,7 +171,14 @@ async def get_all_server_detail() -> str:
                 },
             ),
         )
-    return _format_summary(items)
+    lines = _format_summary(items).splitlines() + failures
+    missing = sum(s["max_server"] - s["active_server"] for s in items)
+    return text_page(
+        lines or ["暂无服务器组"],
+        page,
+        config.l4_text_page_size,
+        f"全服 {len(lines)} 组 · 无响应 {missing} 台",
+    )
 
 
 async def get_server_detail(
@@ -159,10 +215,42 @@ async def iter_group_output(
     组不存在或为空时什么都不产出；默认模式下一台有人的都没有时只产出一句提示。
     """
     t_total = time.perf_counter()
-    out_servers = await query_group_servers(command)
+    group = registry.get(command) or []
+    detail = (
+        is_img
+        and not config.l4_simple_list
+        and len(group) <= config.l4_list_player_limit
+    )
+    out_servers = await query_group_servers(command, want_players=detail)
     if not out_servers:
         return
     a2s_ms = (time.perf_counter() - t_total) * 1000
+
+    now = time.monotonic()
+    stamp = ""
+    signature = tuple((s["id"], s["host"], s["port"]) for s in group)
+    previous = _snapshots.get(command)
+    live = sum(bool(s["server"].max_players) for s in out_servers)
+    logger.info(
+        f"[l4] {command} a2s_ms={a2s_ms:.0f} online={live}/{len(out_servers)} detail={int(detail)}",
+    )
+    if signature and not live and not config.l4_stale_ttl:
+        yield f"{command} 本次未收到服务器响应，请稍后再试"
+        return
+    if signature and config.l4_stale_ttl:
+        if live:
+            _snapshots[command] = (now, signature, deepcopy(out_servers))
+        elif (
+            previous
+            and previous[1] == signature
+            and now - previous[0] <= config.l4_stale_ttl
+        ):
+            out_servers = deepcopy(previous[2])
+            stamp = f"【查询无响应 · {int(now - previous[0])} 秒前的列表】"
+        else:
+            _snapshots.pop(command, None)
+            yield f"{command} 本次未收到服务器响应，请稍后再试"
+            return
 
     # A2S 失败时 ``server.max_players == 0`` 作 sentinel：在线画卡片，离线写文字区。
     online = [s for s in out_servers if s["server"].max_players != 0]
@@ -170,7 +258,7 @@ async def iter_group_output(
     offline_ids = [
         f"{s['command']}{s['id_']}" for s in out_servers if s["server"].max_players == 0
     ]
-    counts = f"在线 {len(online)}/{len(out_servers)} 台"
+    counts = f"{stamp}在线 {len(online)}/{len(out_servers)} 台"
     if show_all:
         heading = f"已加载服务器 {command} ({counts})"
         hint = ""
@@ -211,16 +299,22 @@ async def iter_group_output(
 
     size = int(config.l4_image_page_size)
     pages = [cards[i : i + size] for i in range(0, len(cards), size)] or [[]]
-    use_browser = True
+    use_browser = not config.l4_simple_list
     for no, chunk in enumerate(pages, start=1):
         t_page = time.perf_counter()
         title = heading + (f" · 第 {no}/{len(pages)} 页" if len(pages) > 1 else "")
+        page_label = f"   /   第 {no}/{len(pages)} 页" if len(pages) > 1 else ""
+        caption = (
+            f"{command} · 全部服务器" if show_all else f"{command} · 有人游玩",
+            f"{counts}   /   有人 {len(active)} 台{page_label}",
+        )
         page_offline = offline_ids if show_all and no == len(pages) else []
         pic = None
         if use_browser:
             pic = await render_server_list(
                 chunk,
                 heading=title,
+                caption=caption,
                 hint=hint,
                 offline_ids=page_offline,
             )
@@ -228,10 +322,17 @@ async def iter_group_output(
                 use_browser = False
                 logger.warning(f"[l4] {command} 第 {no} 页浏览器出图失败，改用简易图")
         if pic is None:
-            pic = _plain_page(title, hint, chunk, page_offline)
+            pic = await asyncio.to_thread(
+                render_simple_list,
+                title,
+                hint,
+                chunk,
+                page_offline,
+                caption,
+            )
         logger.info(
             f"[l4] {command} 组查询 第 {no}/{len(pages)} 页：{len(chunk)} 服 | "
-            f"render {(time.perf_counter() - t_page) * 1000:.0f}ms",
+            f"render_ms={(time.perf_counter() - t_page) * 1000:.0f} bytes={len(pic)} simple={int(not use_browser)}",
         )
         yield pic
     logger.info(
@@ -240,30 +341,6 @@ async def iter_group_output(
         f"{len(pages)} 页 | "
         f"A2S {a2s_ms:.0f}ms，总计 {(time.perf_counter() - t_total) * 1000:.0f}ms",
     )
-
-
-def _server_line(s: OutServer) -> str:
-    """一台服一行：编号 / 人数 / 地图放前面，名字最长、放最后。"""
-    srv = s["server"]
-    if srv.max_players == 0:
-        return f"{s['command']}{s['id_']}  离线"
-    return (
-        f"{s['command']}{s['id_']}  {srv.player_count}/{srv.max_players}  "
-        f"{srv.map_name}  {s.get('name') or srv.server_name}"
-    )
-
-
-def _plain_page(
-    title: str,
-    hint: str,
-    servers: List[OutServer],
-    offline_ids: List[str],
-) -> bytes:
-    """浏览器出图失败时的兜底图：纯 PIL，每台服一行。"""
-    lines = [*([hint] if hint else []), *map(_server_line, servers)]
-    if offline_ids:
-        lines.append(f"不在线（{len(offline_ids)} 台）：{' '.join(offline_ids)}")
-    return render_text_card(f"{title}（简易图）", lines or ["（没有在线的服务器）"])
 
 
 async def _render_single(host: str, port: int, is_img: bool) -> bytes | str:

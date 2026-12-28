@@ -5,13 +5,12 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
-
-import aiofiles
-import ujson as json
 
 from ..config import config
 from ..consts import SB_PAGES_FILENAME
+from .transaction import atomic, encode
 
 
 def pages_file() -> Path:
@@ -19,31 +18,25 @@ def pages_file() -> Path:
     return config.data_dir / SB_PAGES_FILENAME
 
 
-async def _ensure_parent() -> None:
-    pages_file().parent.mkdir(parents=True, exist_ok=True)
+def read_pages() -> dict[str, str]:
+    target = pages_file()
+    if not target.exists():
+        return {}
+    try:
+        data = json.loads(target.read_bytes())
+    except ValueError as exc:
+        raise ValueError("sb_pages.json 无法解析，请检查配置") from exc
+    if not isinstance(data, dict) or not all(isinstance(v, str) for v in data.values()):
+        raise ValueError("sb_pages.json 格式错误，已停止写入")
+    return data
 
 
 async def load_pages() -> dict[str, str]:
-    """Return the full URL map, or ``{}`` if missing/invalid."""
-    await _ensure_parent()
-    target = pages_file()
-    if not target.is_file():
-        return {}
-    async with aiofiles.open(target, "r", encoding="utf-8") as f:
-        text = await f.read()
-    try:
-        data = json.loads(text or "{}")
-        return data if isinstance(data, dict) else {}
-    except Exception:
-        return {}
+    return read_pages()
 
 
 async def save_pages(pages: dict[str, str]) -> None:
-    """Overwrite the URL map."""
-    await _ensure_parent()
-    text = json.dumps(pages, ensure_ascii=False, indent=4)
-    async with aiofiles.open(pages_file(), "w", encoding="utf-8") as f:
-        await f.write(text + "\n")
+    atomic(pages_file(), encode(pages))
 
 
 async def get_page(tag: str) -> str | None:

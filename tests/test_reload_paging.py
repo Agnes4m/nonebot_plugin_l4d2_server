@@ -346,7 +346,7 @@ async def test_refresh_replaces_ids_after_reordering_and_removal(
     _write(data_dir / "sb_pages.json", {"云": "https://example.invalid/"})
     await reg.load_all()
     monkeypatch.setattr(server_query, "registry", reg)
-    api_module = importlib.import_module("nonebot_plugin_l4d2_server.api.l4d2")
+    api_module = importlib.import_module("nonebot_plugin_l4d2_server.api.http")
     current = []
 
     def respond(_request):
@@ -367,6 +367,7 @@ async def test_refresh_replaces_ids_after_reordering_and_removal(
         info.server_name = f"endpoint={ip[0]}:{ip[1]}"
         return info
 
+    monkeypatch.setattr(sourceban.L4API, "_client", None)
     monkeypatch.setattr(api_module, "AsyncClient", client)
     monkeypatch.setattr(a2s, "ainfo", ainfo)
     monkeypatch.setattr(a2s, "aplayers", AsyncMock(return_value=[]))
@@ -408,6 +409,7 @@ async def test_refresh_replaces_ids_after_reordering_and_removal(
         assert server_query.find_endpoint("云", "129") is None
         await reg.load_all()
         assert [{"id": s["id"], "ip": s["ip"]} for s in reg.get("云")] == expected
+    await sourceban.L4API.aclose()
 
 
 async def test_manual_edits_keep_local_ids(data_dir: Path):
@@ -674,6 +676,8 @@ async def test_query_group_servers_fills_display_name(monkeypatch):
 
 
 async def test_screenshot_retries_once_after_crash(monkeypatch):
+    monkeypatch.setattr(server_list.config, "l4_render_engine", "litehtml")
+    monkeypatch.setattr(server_list.config, "l4_render_cache_ttl", 0)
     calls = 0
 
     async def flaky(*_args, **_kwargs) -> bytes:
@@ -689,6 +693,8 @@ async def test_screenshot_retries_once_after_crash(monkeypatch):
 
 
 async def test_screenshot_gives_up_after_second_crash(monkeypatch):
+    monkeypatch.setattr(server_list.config, "l4_render_engine", "litehtml")
+    monkeypatch.setattr(server_list.config, "l4_render_cache_ttl", 0)
     broken = AsyncMock(side_effect=RuntimeError("failed to load image"))
     monkeypatch.setattr(server_list, "html_to_pic", broken)
     assert await server_list._screenshot("<html></html>") is None
@@ -696,6 +702,8 @@ async def test_screenshot_gives_up_after_second_crash(monkeypatch):
 
 
 async def test_screenshot_timeout_is_not_retried(monkeypatch):
+    monkeypatch.setattr(server_list.config, "l4_render_engine", "litehtml")
+    monkeypatch.setattr(server_list.config, "l4_render_cache_ttl", 0)
     calls = 0
 
     async def slow(*_args, **_kwargs) -> bytes:
@@ -712,7 +720,10 @@ async def test_screenshot_timeout_is_not_retried(monkeypatch):
 
 @pytest.mark.usefixtures("data_dir")
 @pytest.mark.parametrize("style", ["default", "old"])
-async def test_page_html_has_heading_names_and_background(style, monkeypatch):
+async def test_page_html_has_heading_names_and_background(style, monkeypatch, tmp_path):
+    custom = tmp_path / "custom.png"
+    Image.new("RGB", (5, 5)).save(custom)
+    monkeypatch.setattr(server_list, "pick_random_user_background", lambda: custom)
     monkeypatch.setattr(config, "l4_style", style)
     seen: dict = {}
 
@@ -720,6 +731,7 @@ async def test_page_html_has_heading_names_and_background(style, monkeypatch):
         seen["html"], seen["kwargs"] = html, kwargs
         return b"jpeg"
 
+    monkeypatch.setattr(config, "l4_render_engine", "litehtml")
     monkeypatch.setattr(server_list, "html_to_pic", capture)
     page = _out(3)
     page[0]["name"] = "[普通药役][8特20秒]"
@@ -768,6 +780,7 @@ async def test_default_template_avoids_fragile_css(monkeypatch):
         seen["html"] = html
         return b"jpeg"
 
+    monkeypatch.setattr(config, "l4_render_engine", "litehtml")
     monkeypatch.setattr(server_list, "html_to_pic", capture)
     page = _out(3)
     page[0]["name"] = "很长很长很长的服务器名字" * 3
@@ -798,3 +811,87 @@ def test_text_card_grows_with_content():
     assert short.format == many.format == "JPEG"
     assert many.height > short.height
     assert wrapped.height > short.height, "超宽的行要换行而不是被裁掉"
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://anne.trygek.com/", "https://anne.trygek.com/ip.php"],
+)
+async def test_anne_primary_addresses(url, monkeypatch):
+    page = BeautifulSoup(
+        """
+    <div id="ipFilterSummary">2 / 2</div>
+    <section data-ip-card data-num="57" data-addr="primary.example:27015">
+    <code>connect relay.example:27016</code></section>
+    <section data-ip-card data-num="3" data-online="0" data-addr="10.0.0.1:27017"></section>
+    """,
+        "lxml",
+    )
+    request = AsyncMock(return_value=page)
+    monkeypatch.setattr(sourceban.L4API, "_request", request)
+    rows = await sourceban.L4API.get_sourceban("云", url)
+    request.assert_awaited_once_with(
+        url="https://anne.trygek.com/ip.php",
+        expect_json=False,
+    )
+    assert [(x.id, x.host, x.port) for x in rows] == [
+        ("3", "10.0.0.1", 27017),
+        ("57", "primary.example", 27015),
+    ]
+    page.select_one("[data-num='3']")["data-num"] = "57"
+    with pytest.raises(ValueError, match="重复"):
+        await sourceban.L4API.get_sourceban("云", url)
+    page.select_one("section").decompose()
+    with pytest.raises(ValueError, match="完整"):
+        await sourceban.L4API.get_sourceban("云", url)
+
+
+async def test_cloud_card_preserves_names_and_capacity(monkeypatch):
+    from types import SimpleNamespace
+
+    page = _out(3, empty={3})
+    page[1]["server"].player_count = page[1]["server"].max_players
+    page[0]["server"].ping = None
+    page[0]["player"] = [SimpleNamespace(name="玩家甲", score=1, duration=81)]
+    screen = AsyncMock(return_value=b"jpeg")
+    monkeypatch.setattr(server_list, "_screenshot", screen)
+    monkeypatch.setattr(config, "l4_style", "default")
+    for _ in range(2):
+        await server_list.render_server_list(
+            page,
+            heading="测试",
+            caption=("云 · 有人游玩", "在线 3 台"),
+        )
+    html = screen.await_args.args[0]
+    assert "data:image/png;base64," in html
+    assert "已满" in html and "空服" in html and "余 " in html
+    assert html.count("1m 21s") == 1
+    assert page[0]["player"][0].name == "玩家甲"
+
+
+async def test_single_card_missing_ping_and_hidden_ip(monkeypatch):
+    from types import SimpleNamespace
+
+    server = _info(1)
+    server.ping = None
+    server.server_name = "战役服" * 30
+    players = [SimpleNamespace(name="很长的名字" * 12, score=2, duration=125)] * 4
+    monkeypatch.setattr(config, "l4_show_ip", False)
+
+    async def card(host, roster):
+        return await server_card.render_server_card(
+            server,
+            roster,
+            host,
+            27015,
+            is_img=True,
+        )
+
+    pic = await card("192.0.2.1", players)
+    assert pic == await card("192.0.2.2", players)
+    assert (
+        Image.open(io.BytesIO(pic)).height
+        > Image.open(io.BytesIO(await card("192.0.2.1", []))).height
+    )
+    monkeypatch.setattr(config, "l4_show_ip", True)
+    assert await card("192.0.2.1", players) != pic

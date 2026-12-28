@@ -4,14 +4,21 @@ workshop download, which lives in ``services/workshop.py``).
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import shutil
+import subprocess
 import zipfile
+from dataclasses import dataclass
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
+from aiohttp import ClientError
 from nonebot.log import logger
-from pyunpack import Archive
 
 from ..config import config
-from ..http_helpers import list_vpk, save_url_to_file
+from ..http_helpers import stream_download
+from .errors import L4InvalidInputError
 
 SUPPORTED_EXTENSIONS = (".zip", ".7z", ".rar")
 
@@ -58,10 +65,7 @@ def list_vpks(server_index: int) -> list[str]:
 
     if not addons.is_dir():
         return []
-    return sorted(
-        (p.name for p in addons.iterdir() if p.is_file() and p.name.endswith(".vpk")),
-        key=_sort_key,
-    )
+    return list_vpk_files(addons)
 
 
 def has_local_paths() -> bool:
@@ -80,70 +84,148 @@ def addons_dir(server_index: int) -> Path | None:
 # ---------- archive extraction ----------
 
 
-def _unzip(download: Path) -> None:
-    """Extract zip file, falling back to GBK decoding for Chinese filenames."""
-    with zipfile.ZipFile(download, "r") as zf:
-        for name, member in list(zf.NameToInfo.items()):
+def check_name(name: str) -> None:
+    if not name or name in {".", ".."} or any(c in name for c in "/\\:\0"):
+        raise L4InvalidInputError("请输入有效的文件名")
+
+
+def _unpack(download: Path, stage: Path) -> None:
+    ext = download.suffix.lower()
+    if ext == ".zip":
+        with zipfile.ZipFile(download) as zf:
+            for member in zf.infolist():
+                if member.is_dir() or not member.filename.lower().endswith(".vpk"):
+                    continue
+                name = member.filename.replace("\\", "/").split("/")[-1]
+                if not member.flag_bits & 0x800:
+                    with contextlib.suppress(UnicodeError):
+                        name = name.encode("cp437").decode("gbk")
+                check_name(name)
+                target = stage / name
+                if not target.exists():
+                    with zf.open(member) as src, target.open("xb") as dst:
+                        shutil.copyfileobj(src, dst)
+    else:
+        tool = shutil.which("7zz") or shutil.which("7z") or shutil.which("7za")
+        if not tool:
+            raise L4InvalidInputError(
+                "缺少 7-Zip，请将 7z 或 7zz 加入 PATH，或改用 ZIP/VPK",
+            )
+        subprocess.run(
+            [tool, "e", "-aos", "-y", "-r", "-i!*.vpk", str(download.resolve())],
+            cwd=stage,
+            check=True,
+            timeout=120,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+        )
+
+
+def _install(download: Path, addons: Path) -> list[str]:
+    stage = download.parent / "maps"
+    stage.mkdir()
+    if download.suffix.lower() == ".vpk":
+        download.rename(stage / download.name)
+    else:
+        _unpack(download, stage)
+    added = []
+    for item in sorted(stage.iterdir()):
+        if (
+            item.is_symlink()
+            or not item.is_file()
+            or item.suffix.lower() != ".vpk"
+            or not item.stat().st_size
+        ):
+            continue
+        check_name(item.name)
+        target = addons / item.name
+        try:
+            target.hardlink_to(item)
+        except FileExistsError:
+            continue
+        except OSError:
+            # Filesystems without hard links still get exclusive creation.
             try:
-                real = name.encode("cp437").decode("gbk")
-            except (UnicodeEncodeError, UnicodeDecodeError):
+                with item.open("rb") as src, target.open("xb") as dst:
+                    try:
+                        shutil.copyfileobj(src, dst)
+                        dst.flush()
+                    except OSError:
+                        dst.close()
+                        target.unlink(missing_ok=True)
+                        raise
+            except FileExistsError:
                 continue
-            if real != name:
-                member.filename = real
-                del zf.NameToInfo[name]
-                zf.NameToInfo[real] = member
-        zf.extractall(download.parent)
-    download.unlink()
+        added.append(item.name)
+    return added
 
 
-def _un7z(download: Path) -> None:
-    Archive(str(download)).extractall(str(download.parent))
-    download.unlink()
-
-
-_UNPACKERS = {
-    ".zip": _unzip,
-    ".7z": _un7z,
-    ".rar": lambda p: (Archive(str(p)).extractall(str(p.parent)) or p.unlink(),),
-}
-
-
-def extract_archive(download: Path, name: str) -> str | None:
-    """Extract the archive in-place. Returns status message, ``None`` if unsupported."""
-    if name.endswith(".vpk"):
-        return "vpk文件已下载"
-
-    ext = next((e for e in SUPPORTED_EXTENSIONS if name.endswith(e)), None)
-    if ext is None:
-        raise ValueError(f"不支持的文件: {name}")
-    unpack = _UNPACKERS[ext]
-    unpack(download)
-    return f"{ext[1:]}文件已下载,正在解压"
-
-
-async def download_and_extract(
-    addons: Path,
-    name: str,
-    url: str,
-) -> list[str] | None:
-    """Download an archive, extract it, and return the new VPK filenames."""
-    before = set(list_vpk(addons))
-    downloaded = addons / name
-    if await save_url_to_file(url, downloaded) is None:
-        return None
+async def download_and_extract(addons: Path, name: str, url: str) -> list[str]:
+    check_name(name)
+    if Path(name).suffix.lower() not in (*SUPPORTED_EXTENSIONS, ".vpk"):
+        raise L4InvalidInputError("仅支持 VPK、ZIP、7z 和 RAR 文件")
     try:
-        msg = extract_archive(downloaded, name)
-        logger.info(msg)
-    except Exception:
-        logger.exception("解压失败")
-        return None
-    after = set(list_vpk(addons))
-    return sorted(after - before)
+        with TemporaryDirectory(dir=addons) as tmp:
+            download = Path(tmp) / name
+            await asyncio.wait_for(stream_download(url, download), timeout=120)
+            task = asyncio.create_task(asyncio.to_thread(_install, download, addons))
+            try:
+                return await asyncio.shield(task)
+            except asyncio.CancelledError:
+                await task
+                raise
+    except (asyncio.TimeoutError, subprocess.TimeoutExpired) as exc:
+        raise L4InvalidInputError("下载或解包超时") from exc
+    except (
+        OSError,
+        ClientError,
+        subprocess.CalledProcessError,
+        zipfile.BadZipFile,
+        RuntimeError,
+    ) as exc:
+        raise L4InvalidInputError(f"地图安装失败：{exc}") from exc
+
+
+@dataclass(frozen=True)
+class MapSnapshot:
+    name: str
+    size: int
+    modified: int
+    inode: int
+
+
+def snapshot(addons: Path, index: int) -> MapSnapshot:
+    names = list_vpk_files(addons)
+    if not 1 <= index <= len(names):
+        raise L4InvalidInputError("地图序号无效，请重新查询")
+    name = names[index - 1]
+    try:
+        stat = (addons / name).stat()
+    except OSError as exc:
+        raise L4InvalidInputError("文件已变化，请重新查询") from exc
+    return MapSnapshot(name, stat.st_size, stat.st_mtime_ns, stat.st_ino)
+
+
+async def confirm_delete(
+    addons: Path,
+    index: int,
+    expected: MapSnapshot,
+    answer: str,
+) -> bool:
+    if answer.strip() != "确认删除":
+        return False
+    if snapshot(addons, index) != expected:
+        raise L4InvalidInputError("地图文件或序号已变化，已取消删除")
+    return await delete_vpk(addons, expected.name)
 
 
 def list_vpk_files(addons: Path) -> list[str]:
     return sorted(
-        (p.name for p in addons.iterdir() if p.is_file() and p.name.endswith(".vpk")),
+        (
+            p.name
+            for p in addons.iterdir()
+            if p.is_file() and not p.is_symlink() and p.suffix.lower() == ".vpk"
+        ),
         key=_sort_key,
     )
 
@@ -152,16 +234,21 @@ def list_vpk_files(addons: Path) -> list[str]:
 
 
 async def rename_vpk(addons: Path, old: str, new: str) -> bool:
-    if not new.endswith(".vpk"):
+    check_name(new)
+    if not new.lower().endswith(".vpk"):
         new += ".vpk"
+    check_name(old)
     src = addons / old
     dst = addons / new
     try:
         if not src.exists():
             logger.error(f"文件 {old} 不存在")
             return False
-        src.rename(dst)
+        dst.hardlink_to(src)
+        src.unlink()
         logger.info(f"文件 {old} 已重命名为 {new}")
+    except FileExistsError as exc:
+        raise L4InvalidInputError("同名地图已存在，取消重命名") from exc
     except PermissionError:
         logger.error(f"没有权限重命名 {old}")
         return False
@@ -173,6 +260,7 @@ async def rename_vpk(addons: Path, old: str, new: str) -> bool:
 
 
 async def delete_vpk(addons: Path, name: str) -> bool:
+    check_name(name)
     target = addons / name
     try:
         if not target.exists():

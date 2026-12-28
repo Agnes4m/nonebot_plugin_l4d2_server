@@ -58,7 +58,11 @@ async def _(args: Message = CommandArg()) -> None:
     if args.extract_plain_text().strip():
         return
 
-    pages = await pages_store.load_pages()
+    try:
+        pages = await pages_store.load_pages()
+    except (ValueError, OSError) as exc:
+        await UniMessage.text(f"来源配置读取失败，保留当前服组：{exc}").finish()
+        return
     if pages:
         ok, fails = await sourceban.refresh_all_pages()
         from ..commands.query import (

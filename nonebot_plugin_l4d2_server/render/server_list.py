@@ -16,20 +16,26 @@ htmlrender 是**可选依赖**：这里用 try/except 导入，没装也不影�
 from __future__ import annotations
 
 import asyncio
+import base64
 import hashlib
 import time
+from copy import copy
+from functools import lru_cache
+from io import BytesIO
 from typing import Optional
 
 from a2s.players import Player
 from jinja2 import Environment, FileSystemLoader
 from nonebot.log import logger
 from nonebot_plugin_htmlkit import html_to_pic
+from PIL import Image, ImageDraw
 
 from ..config import config
-from ..consts import RENDER_BACKGROUNDS_PATH, RENDER_TEMPLATES_PATH
+from ..consts import RENDER_TEMPLATES_PATH
 from .background import pick_random_user_background
 from .engine import ENGINE_PLAYWRIGHT, render_with_playwright, resolve_engine
 from .images import convert_duration
+from .theme import INK, WIDTH, fit, header, status
 
 _template_env: Environment | None = None
 
@@ -39,6 +45,10 @@ _template_env: Environment | None = None
 _render_lock = asyncio.Lock()
 
 _screenshot_cache: dict[str, tuple[float, bytes]] = {}
+
+
+def clear_render_cache() -> None:
+    _screenshot_cache.clear()
 
 
 def _clip(text: object, length: int = 22) -> str:
@@ -67,20 +77,50 @@ def _get_env() -> Environment:
 
 
 def _background_uri() -> str:
-    """背景图的 ``file://`` URI：``custom_backgrounds/`` 随机一张，空则用内置图。
+    """背景图的 ``file://`` URI：``custom_backgrounds/`` 随机一张，空则用主题底色。
 
     直接引用原文件，不复制进包目录——插件装在只读位置时复制会抛 PermissionError。
     """
-    src = pick_random_user_background() or RENDER_BACKGROUNDS_PATH / "background.jpg"
+    src = pick_random_user_background()
     # 同 base_url：htmlkit 只认 ``file:// + 绝对路径``，``as_uri()`` 的三斜杠
     # 在 Windows 上会变成 ``/E:/...`` 读不到文件。
-    return f"file://{src.as_posix()}" if src.is_file() else ""
+    return f"file://{src.as_posix()}" if src and src.is_file() else ""
+
+
+@lru_cache(maxsize=12)
+def _banner(title: str, heading: str) -> str:
+    image = Image.new("RGB", (WIDTH, 238), INK)
+    header(ImageDraw.Draw(image), title, heading)
+    buf = BytesIO()
+    image.save(buf, format="PNG")
+    return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+
+def _entry(item: dict) -> dict:
+    srv = item["server"]
+    count, cap = srv.player_count or 0, srv.max_players or 0
+    state, label, _ = status(count, cap)
+    ping = getattr(srv, "ping", None)
+    name = item.get("name") or srv.server_name
+    tag = str(item["command"]) + str(item["id_"])
+    return dict(
+        item,
+        tag=tag,
+        short_tag=tag if fit(tag, 30, 132) == tag else f"#{item['id_']}",
+        short_name=fit(name, 30, 493),
+        name=name,
+        map_label=fit(srv.map_name, 23, 296),
+        latency=f"{ping * 1000:.0f} ms" if ping is not None else "—",
+        state=state,
+        label=label,
+    )
 
 
 async def _build_html(
     server_dict: list[dict],
     *,
     heading: str,
+    caption: tuple[str, str] | None = None,
     hint: str,
     offline_ids: list[str],
 ) -> str:
@@ -89,7 +129,12 @@ async def _build_html(
     template = env.get_template(template_name)
 
     return await template.render_async(
-        servers=server_dict,
+        servers=[_entry(s) for s in server_dict]
+        if config.l4_style == "default"
+        else server_dict,
+        banner=await asyncio.to_thread(_banner, *(caption or ("服务器列表", heading)))
+        if config.l4_style == "default"
+        else "",
         max_count=config.l4_players,
         bg_url=_background_uri(),
         heading=heading,
@@ -117,13 +162,18 @@ async def _screenshot(content: str) -> Optional[bytes]:
 
     timeout = float(config.l4_render_timeout)
     engine = resolve_engine()
+
+    async def render_locked():
+        async with _render_lock:
+            return await _render_once(engine, content)
+
+    deadline = time.monotonic() + timeout
     for attempt in (1, 2):
         try:
-            async with _render_lock:
-                pic = await asyncio.wait_for(
-                    _render_once(engine, content),
-                    timeout=timeout,
-                )
+            pic = await asyncio.wait_for(
+                render_locked(),
+                timeout=max(0, deadline - time.monotonic()),
+            )
         except asyncio.TimeoutError:
             logger.warning(f"渲染服务器列表超时（>{timeout:g}s，后端 {engine}）")
             return None
@@ -173,6 +223,7 @@ async def render_server_list(
     server_dict: list[dict],
     *,
     heading: str,
+    caption: tuple[str, str] | None = None,
     hint: str = "",
     offline_ids: list[str] | None = None,
 ) -> Optional[bytes]:
@@ -184,8 +235,9 @@ async def render_server_list(
     展示（见 ``templates/normal.html``），分页时只传给最后一页。
     失败 / 超时返回 ``None``，由调用方兜底。
     """
+    server_dict = [dict(entry) for entry in server_dict]
     for server_info in server_dict:
-        server = server_info["server"]
+        server = server_info["server"] = copy(server_info["server"])
         server.player_count = server.player_count or 0
         server.max_players = server.max_players or 0
         if server_info.get("player"):
@@ -194,15 +246,16 @@ async def render_server_list(
                 key=lambda p: p.score,
                 reverse=True,
             )[: config.l4_players]
-            # async 推导需先物化为列表，max() 不能直接消费 async 生成器
-            durations = [
-                len(str(await convert_duration(p.duration))) for p in sorted_players
-            ]
-            max_duration = max(durations) if durations else 1
-            for p in sorted_players:
-                dur = "{:^{}}".format(await convert_duration(p.duration), max_duration)
-                p.name = f"{p.name} | {dur}"
-            server_info["player"] = sorted_players
+            display = []
+            for player in sorted_players:
+                dur = await convert_duration(player.duration)
+                row = copy(player)
+                nickname = (
+                    fit(row.name, 22, 207) if config.l4_style == "default" else row.name
+                )
+                row.name = f"{nickname}  /  {dur}"
+                display.append(row)
+            server_info["player"] = display
         else:
             server_info["player"] = []
 
@@ -210,6 +263,7 @@ async def render_server_list(
         content = await _build_html(
             server_dict,
             heading=heading,
+            caption=caption,
             hint=hint,
             offline_ids=list(offline_ids or []),
         )

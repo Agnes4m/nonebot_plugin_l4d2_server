@@ -9,14 +9,7 @@
 
 所以本插件**直接拼 ``Path.cwd() / "data"``**，不依赖 localstore 的解析逻辑。
 
-首次启动时若目标目录空、且下列任一旧位置有内容，``migrate_legacy()``
-会复制过来：
-- 插件根自带 ``data/L4D2/``（手工 / 旧版布局）
-- ``<cwd>/data/nonebot_plugin_l4d2_server/services/``（v1.4.0 之前
-  LOCALSTORE_SUBDIR 残留路径）
-- ``<cwd>/data/``（``localstore_use_cwd=False`` 时的旧 localstore
-  路径 ``data/nonebot_plugin_l4d2_server/`` —— 注意是 user_data_dir
-  之外的 cwd 位置，跟本插件现在用的位置同名；要靠 cwd 才能匹配）
+首次启动优先迁移工作目录 data/L4D2，再检查 services 和插件自带数据。
 """
 
 from __future__ import annotations
@@ -47,30 +40,26 @@ def data_dir() -> Path:
 
 
 def migrate_legacy() -> bool:
-    """首次启动把旧位置的组 JSON 复制到 cwd-based 目标。
-
-    候选源（按优先级）：
-    1. 插件根 ``data/L4D2/``（手工 / 旧版布局）
-    2. ``<cwd>/data/nonebot_plugin_l4d2_server/services/``
-       （v1.4.0 之前 LOCALSTORE_SUBDIR="l4d2" 残留路径，caller-plugin
-       解析污染到 services/ 子目录）
-
-    旧位置保留供用户手动确认后删除。
-    """
+    """Copy legacy data once. Generated help assets do not count as groups."""
     target = data_dir()
-    if any(target.iterdir()):
+    marker = target / ".legacy-imported"
+    if marker.exists() or any(target.glob("*.json")) or (target / "l4d2").exists():
         return False
-
     candidates = [
+        target.parent / "L4D2",
+        target / "services",
         _PLUGIN_ROOT / "data" / "L4D2",
-        target / "services",  # v1.4.0 之前 LOCALSTORE_SUBDIR 残留
     ]
+    if target.parent != Path.cwd() / "data":
+        candidates = candidates[:2]
     for legacy in candidates:
         if not legacy.is_dir() or not any(legacy.iterdir()):
             continue
         moved = 0
         for item in legacy.iterdir():
             dest = target / item.name
+            if dest.exists() or item.is_symlink():
+                continue
             try:
                 if item.is_dir():
                     shutil.copytree(item, dest)
@@ -80,5 +69,7 @@ def migrate_legacy() -> bool:
             except OSError as exc:
                 logger.warning(f"[l4] 迁移 {item} 失败: {exc}")
         logger.success(f"[l4] 迁移 {moved} 项：{legacy} → {target}")
-        return moved > 0
+        if moved:
+            marker.touch()
+            return True
     return False

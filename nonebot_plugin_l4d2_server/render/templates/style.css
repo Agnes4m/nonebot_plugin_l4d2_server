@@ -1,276 +1,35 @@
 body {
+    width: 920px;
     margin: 0;
-    padding: 0;
-    min-height: 100vh;
-    font-family: 'Microsoft YaHei', 'Segoe UI', sans-serif;
+    font-family: "Microsoft YaHei", "Noto Sans CJK SC", sans-serif;
+    background-color: #eff1ea;
+    background-size: cover;
+    background-position: center;
+    color: #10252b;
 }
+.banner { display: block; }
+.page-summary { background-color: #d6e5de; color: #14524e; font-weight: bold; text-align: center; font-size: 26px; line-height: 68px; }
+.list { padding: 4px 22px 18px; }
+.card, .offline { background-color: white; border-radius: 14px; margin-top: 14px; padding: 16px 18px; }
+table { width: 840px; table-layout: fixed; border-collapse: collapse; }
+td { vertical-align: middle; padding: 0; }
+.tag { width: 136px; font-size: 29px; text-align: center; color: #086461; font-weight: bold; background-color: #e4f1eb; border-radius: 10px; }
+.details { width: 554px; }
+.name, .map { margin-left: 22px; white-space: nowrap; overflow: hidden; width: 518px; }
+.name { font-size: 28px; font-weight: bold; line-height: 44px; }
+.map { color: #51636d; font-size: 21px; line-height: 37px; }
+.count { width: 150px; text-align: center; }
+.status_line { line-height: 31px; font-size: 23px; font-weight: bold; }
+.open, b { color: #086461; }
+.full, .error { color: #ab4b24; }
+.none { color: #506573; }
+.number { font-size: 29px; line-height: 42px; font-weight: bold; }
+.occupancy { height: 6px; background-color: #dae5e3; }
+.roster { margin-top: 13px; border-top: 1px solid #d6e5de; padding-top: 8px; }
+.player { overflow-wrap: anywhere; font-size: 21px; line-height: 34px; color: #405660; width: 420px; }
+.offline { background-color: #ffeed9; color: #843c22; font-size: 27px; font-weight: bold; }
+.ids { overflow-wrap: anywhere; font-size: 23px; line-height: 36px; color: #543e37; font-weight: normal; }
+.footer { color: #ffba45; background-color: #10252b; padding: 20px 36px; font-size: 25px; }
 
-.outer-frame {
-    width: 900px;
-    /* litehtml 不支持 backdrop-filter，只能靠更高的白底不透明度压住背景图 */
-    background-color: rgba(255, 255, 255, 0.72);
-    border-radius: 12px;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-    overflow: hidden;
-    border: 1px solid #e0e3e7;
-    margin: 30px auto;
-    backdrop-filter: blur(2px);
-    position: relative;
-    z-index: 1;
-}
-
-.container {
-    width: 880px;
-    margin: 0 auto;
-    padding: 20px 10px;
-    box-sizing: border-box;
-}
-
-h1 {
-    text-align: center;
-    color: #2c3e50;
-    margin: 0 0 20px 0;
-    padding-bottom: 10px;
-    border-bottom: 2px solid #eee;
-    font-size: 24px;
-    font-weight: bold;
-}
-
-/* h1 下面的小字提示（默认模式：只显示有人的服务器） */
-.hint {
-    text-align: center;
-    color: #34495e;
-    font-size: 14px;
-    margin: -10px 0 16px 0;
-}
-
-.server-grid {
-    /* litehtml 不支持 grid，改用浮动三列（3 × (272 + 8) = 840 < 880） */
-    padding: 0 8px;
-    overflow: hidden; /* 清除浮动 */
-}
-
-.server-row {
-    /* 显式分行，卡片高矮不一时浮动也不会错位 */
-    overflow: hidden;
-}
-
-.page-summary {
-    margin: 0 0 14px;
-    padding: 8px;
-    background-color: #203748;
-    color: #f3faff;
-    text-align: center;
-    font-size: 16px;
-    border-radius: 6px;
-}
-
-.occupancy {
-    margin-top: 7px;
-    background-color: #d6e1e6;
-    border-radius: 3px;
-    overflow: hidden;
-}
-
-.occupancy-fill {
-    height: 5px;
-    background-color: #148473;
-}
-
-.occupancy-fill.at-capacity {
-    background-color: #c45c20;
-}
-
-.server-card {
-    background-color: rgba(255, 255, 255, 0.85);
-    border: 1px solid #e0e3e7;
-    border-radius: 8px;
-    padding: 15px;
-    box-sizing: border-box;
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.6);
-    float: left;
-    width: 272px;
-    min-height: 150px;
-    margin: 0 4px 14px 4px;
-}
-
-.server-name {
-    font-weight: bold;
-    font-size: 15px;
-    color: #3498db;
-    margin-bottom: 10px;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    padding-bottom: 5px;
-    border-bottom: 1px dashed #eee;
-}
-
-.map-name {
-    font-size: 13px;
-    color: #e74c3c;
-    margin: 8px 0 0 0;
-    display: block;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 100%;
-}
-
-/* 状态胶囊单独一行。
-   不再套 <label><span slider><span lock>：旧版 litehtml 对「行内元素里再套
-   inline-block + 背景色」支持不一致，会把整个背景块丢掉——旧机器上完全
-   看不到彩色胶囊就是这个原因。这里用块级容器的 text-align 定位，不依赖
-   float / flex / 绝对定位。 */
-.status_line {
-    margin: 4px 0 0 0;
-    display: block;
-    overflow: hidden;
-    line-height: 1.8;
-}
-
-.players {
-    margin-top: 10px;
-    font-size: 12px;
-    overflow: hidden;
-}
-
-/* 人数与平台图标并排：都用 inline-block 就地排，不用 float。
-   旧版 litehtml 在「float 容器里再 float:right 的 <img>」这种嵌套下会把
-   图标整个丢掉（旧 Linux 机器上右下角没有任何图标就是这个原因）。 */
-.status-indicator {
-    display: inline;
-}
-
-.server-meta {
-    display: inline-block;
-    margin-left: 8px;
-}
-
-.online {
-    color: #27ae60;
-}
-
-.offline {
-    color: #e74c3c;
-}
-
-.warning {
-    color: #f39c12;
-}
-
-.server-icon {
-    display: inline-block;
-    margin-left: 6px;
-    font-size: 11px;
-    color: #7f8c8d;
-}
-
-.server-icon img {
-    width: 12px;
-    height: 12px;
-}
-
-/* 玩家列表样式 */
-.player-list {
-    margin-top: 5px;
-    margin-left: -8px;
-    font-size: 12px;
-    line-height: 1.4;
-    background-color: transparent;
-    flex-wrap: wrap;
-}
-
-/* 单个玩家条目 */
-.player-item {
-    color: #2c3e50;
-    display: block;
-}
-
-/* 玩家名字体 */
-.player-name {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    max-width: 200px;
-    box-sizing: border-box;
-}
-
-.player-score {
-    color: #27ae60;
-    font-weight: bold;
-    margin-left: 20px;
-}
-
-/* 页脚样式 */
-.footer {
-    text-align: center;
-    margin-top: 25px;
-    color: #000000;
-    font-size: 12px;
-    border-top: 1px solid #858585;
-    padding-top: 12px;
-}
-
-.status_text {
-    /* litehtml 无绝对定位/变换：状态直接当行内胶囊显示 */
-    position: static;
-    display: inline-block;
-    white-space: nowrap;
-    padding: 2px 8px;
-    border-radius: 10px;
-    font-size: 12px;
-}
-
-.error {
-    background-color: #999;
-    color: white;
-}
-
-.lack {
-    background-color: #4CAF50;
-    color: white;
-}
-
-.full {
-    background-color: #f44336;
-    color: white;
-}
-
-.not_full {
-    background-color: #2196F3;
-    color: white;
-}
-.none{
-    background-color: #67eb6c;
-    color: white;
-}
-
-/* 不在线列表（normal.html 底部文字区块） */
-.offline-section {
-    margin-top: 14px;
-    padding: 10px 14px;
-    background: rgba(255, 255, 255, 0.78);
-    border-left: 4px solid #d9534f;
-    border-radius: 4px;
-    color: #333;
-    font-size: 14px;
-    line-height: 1.6;
-}
-.offline-title {
-    color: #d9534f;
-    font-weight: 600;
-    margin-bottom: 6px;
-}
-.offline-list {
-    word-break: break-all;
-    color: #555;
-}
-.offline-id {
-    display: inline-block;
-    padding: 1px 6px;
-    margin: 1px 2px;
-    background: rgba(217, 83, 79, 0.12);
-    border-radius: 3px;
-    color: #a94442;
-}
+.fill { height: 6px; background-color: #086461; }
+.at-capacity { background-color: #ab4b24; }

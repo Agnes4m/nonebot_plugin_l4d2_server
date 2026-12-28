@@ -213,3 +213,23 @@ def test_record_hot_servers_no_hot_hosts(monkeypatch):
     import asyncio
 
     assert asyncio.run(history_hot.record_hot_servers(7200)) == 0
+
+
+@pytest.mark.usefixtures("tmp_db")
+async def test_history_batch_timestamp_and_milliseconds():
+    conn = history._conn_lazy()
+    statements = []
+    conn.set_trace_callback(statements.append)
+    await history.record_batch(
+        [
+            ("a", 27015, SimpleNamespace(ping=0.042, player_count=1, max_players=8)),
+            ("b", 27016, SimpleNamespace(ping=None)),
+        ],
+    )
+    rows = conn.execute(
+        "SELECT timestamp,ping FROM a2s_history ORDER BY host",
+    ).fetchall()
+    assert len(rows) == 2
+    assert rows[0][0] == rows[1][0]
+    assert [row[1] for row in rows] == [42, None]
+    assert statements.count("COMMIT") == 1

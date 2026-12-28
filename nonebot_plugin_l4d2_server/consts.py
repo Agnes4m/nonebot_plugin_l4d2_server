@@ -13,8 +13,6 @@ WATCH_FILENAME = "watch.json"
 # 包内资源路径
 FONT_PATH = Path(__file__).parent / "render" / "fonts" / "loli.ttf"
 HELP_DATA_PATH = Path(__file__).parent / "render" / "help" / "Help.json"
-HELP_TEXTURES_PATH = Path(__file__).parent / "render" / "help" / "textures"
-HELP_ICONS_PATH = Path(__file__).parent / "render" / "help" / "icons"
 RENDER_TEMPLATES_PATH = Path(__file__).parent / "render" / "templates"
 RENDER_BACKGROUNDS_PATH = Path(__file__).parent / "render" / "backgrounds"
 
@@ -43,5 +41,7 @@ NON_GROUP_FILENAMES = frozenset(
         WATCH_FILENAME,
         LEGACY_URL_FILENAME,
         SB_PAGES_FILENAME,
+        "sourceban-cache.json",
+        "config.json",
     },
 )

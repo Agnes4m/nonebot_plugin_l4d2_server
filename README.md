@@ -7,7 +7,7 @@
 
 <div align="center">
 
-# nonebot_plugin_l4d2_server 1.4.3
+# nonebot_plugin_l4d2_server 1.5.0
 
 _✨Nonebot & Left 4 Dead 2 server 操作 ✨_
 
@@ -85,17 +85,19 @@ _✨Nonebot & Left 4 Dead 2 server 操作 ✨_
 
 > 目录会在插件启动时自动创建，无需手动建。
 
+默认列表与帮助图共用配色和页眉。组内在线数与有人数显示在页眉，本页玩家数和满员数单独统计。发送组名加编号可查看详情。开启 L4_SIMPLE_LIST 或 HTML 渲染失败时，PIL 简版保留人数、地图、状态与无响应编号，不显示玩家名单和自定义背景。
+
 **查找顺序**：
 
-- `/云`（服务器列表）：从 `<data_dir>/custom_backgrounds/` 所有图片中**随机抽一张**；目录为空时回退到内置 `background.jpg`
-- `/云1`（单服务器卡）：固定使用深蓝灰纯色背景（`#496D89`），不加载任何图片
+- `/云`（服务器列表）：从 `<data_dir>/custom_backgrounds/` 所有图片中**随机抽一张**；目录为空时使用浅色主题底色
+- `/云1`（单服务器卡）：沿用帮助图的深色页眉，显示人数、空位、延迟和玩家表格
 
 **选择规则**：
 
 - 目录中有多张图时，每次查询**随机抽取**一张；
 - 想只用某张图，把其余图片删掉或移走；
 - 替换同名图片会按文件修改时间自动重新加载，无需重启；
-- **建议尺寸**：宽幅横图（如 1920×1080），列表图会按高度铺满并横向平铺。
+- **建议尺寸**：竖图（如 1080×1920），按列表高度等比裁切。
 
 ## 安装
 
@@ -161,15 +163,6 @@ Playwright 后端，见本节末尾「可选：回退到 Playwright（Chromium�
 `calc()`、`position:absolute` 这类都不支持，模板必须用块级 / 表格 / 浮动布局。
 `render/templates/` 下的模板已按这个约束重写。
 
-另外两个限制值得注意：
-
-- **不渲染 SVG**。litehtml 的图片解码走位图，`<img src="x.svg">` 会直接空白，
-  所以平台图标与 GitHub 图标都改成了同目录下的 `.png`（由原 `.svg` 按 52px
-  栅格化，页面上仍按 13px 显示）。以后加图标请一并提供 PNG。
-- **不支持 `backdrop-filter`**。原方案靠 `blur(2px)` 压住背景图上的文字，
-  现在改用提高白色底的不透明度（`.outer-frame` 0.72、`.server-card` 0.85）来
-  保证对比度。
-
 > 如果从旧版本升级过来、又不需要 Chromium 后端，可以把 `playwright` 卸载、
 > `~/.cache/ms-playwright` 目录删掉，省 300 MB+ 空间。
 
@@ -179,7 +172,7 @@ litehtml 的排版和浏览器总有细差，换一台机器可能就偏几像�
 litehtml，但可以按机器切到 Chromium：
 
 ```
-L4_RENDER_ENGINE=auto      # auto（默认）/ litehtml / playwright
+L4_RENDER_ENGINE=litehtml  # litehtml（默认）/ auto / playwright
 ```
 
 - `auto`：装了 `nonebot-plugin-htmlrender` + `playwright` 就用 Chromium，否则 litehtml。
@@ -224,7 +217,10 @@ Playwright 出图失败（浏览器没装、缺系统库）时会自动回落 li
 - [x] **热门地图排行**：`l4热门地图 云 30`，统计组内地图使用热度
 - [x] **服务器恢复提醒**：群里查一台离线服会登记，默认每 3 分钟复查，恢复后 @ 当时查询的人
 
-## 新指令速览（v1.4.0）
+## 指令速览
+
+发送 `l4d2帮助` 查看玩家页，`l4d2帮助 管理` 查看管理页。两页都支持在末尾加 `--text`。关闭图片时自动发文字。示例里的“云”可替换为任意已配置的组名。显示管理帮助不会授予执行权限。
+
 
 | 指令 | 别名 | 权限 | 用途 |
 |---|---|---|---|
@@ -248,12 +244,20 @@ Playwright 出图失败（浏览器没装、缺系统库）时会自动回落 li
 | `l4添加组 <组> <SourceBans URL>` | `l4addban`、`l4添加ban` | 从 SourceBans 页面拉取并导入一个服务器组 |
 | `l4刷新组` | `l4reloadsb` | 重新拉取全部组的 SourceBans 页面 |
 | `l4列组` | `l4listgroup`、`l4listgroups` | 列出已配置的组 |
-| `l4删除组 <组>` | `l4delgroup` | 删除整个组及其分页配置 |
-| `l4删除页 <组> <页码>` | `l4delpage` | 删除某个组的一页分页映射 |
+| `l4删除组 <组>` | `l4delgroup` | 删除组文件及其来源绑定 |
+| `l4解绑来源 <组>` | `l4删除页`、`l4delpage` | 仅移除网址，保留服务器列表 |
+| `l4来源列表 [组]` | `l4来源详情` | 列出组名、已加载数量与来源域名 |
+| `l4绑定来源 <组> <网址>` | — | 验证来源，绑定或替换已有组的网址，不改列表 |
+| `l4预览组 <组>` | — | 按编号统计新增、移除、地址变化，保持列表不变 |
+| `l4更新组 <组>` | — | 重新抓取并替换单组列表 |
+| `l4诊断 [组]` | `l4运行状态` | 本地查看依赖、缓存、任务和最近查询，附带指定组来源 |
+| `l4缓存清理` | — | 清理 A2S、DNS、离线记录、列表快照和图片缓存 |
 | `l4导出组 <组>` | `l4exportgroup` | 导出该组的服务器清单（JSON） |
 | `l4导出全部组` | `l4exportgroups` | 导出所有组 |
 
-> 这几个曾经没有权限限制，任意群成员都能执行 `l4delgroup` 删掉整个组；现已统一为 SUPERUSER。
+已有手写组时，先用 `l4导出组 云` 备份，再发 `l4绑定来源 云 https://anne.trygek.com/ip.php`，检查变更后发 `l4更新组 云`。预览和实际更新会分别抓取页面。绑定后，`l4刷新组` 和 `l4刷新` 也会更新该组。只想清理缓存请用 `l4缓存清理`。
+
+`云`、`云服` 各自独立，`anne` 是 `云` 的旧别名。`connect` 直接查询给定地址。诊断中最近整组和单服错误是进程级记录，指定组名仅用于附加本地组信息。
 
 ## 数据目录
 
@@ -273,13 +277,13 @@ Playwright 出图失败（浏览器没装、缺系统库）时会自动回落 li
 # A2S 性能
 L4_A2S_CONCURRENCY=8             # 同时最多几台服务器在查（信号量上限）
 L4_A2S_TIMEOUT=2.5               # 单次 ainfo / aplayers 超时秒
-L4_A2S_CACHE_TTL=15              # 结果缓存秒；0=不缓存
+L4_A2S_CACHE_TTL=25              # 结果缓存秒；0=不缓存
 
 # 组查询快扫（/云 这类整组查询专用）
 L4_A2S_PROBE_TIMEOUT=1.0         # 首轮探测超时秒；0=关闭快扫，退回 L4_A2S_TIMEOUT
 L4_A2S_PROBE_PASSES=2            # 探测轮数，每轮只重试上轮失败的服（1~3）
 L4_A2S_PROBE_CONCURRENCY=16      # 探测阶段独立并发，不占用 L4_A2S_CONCURRENCY
-L4_A2S_NEGATIVE_TTL=60           # 连不上的服记住这么久并跳过；0=关闭
+L4_A2S_NEGATIVE_TTL=20           # 连不上的服记住这么久并跳过；0=关闭
 
 # 订阅 / 巡检
 L4_FAVORITE_CHECK_INTERVAL=300   # 收藏巡检间隔秒；0=关闭后台巡检，只在查服指令时请求
@@ -298,11 +302,11 @@ L4_WATCH_MAX=200                 # 名单上限条数，超出丢最早的一条
 L4_WORKSHOP_CONCURRENCY=3        # 批量下载并发上限（1~8）
 
 # 出图
-L4_RENDER_ENGINE=auto            # 出图后端：auto / litehtml / playwright（Chromium）
+L4_RENDER_ENGINE=litehtml            # 出图后端：auto / litehtml / playwright（Chromium）
 L4_IMAGE_PAGE_SIZE=30            # 组查询每张图最多几台服，超出自动分多张发送（1~200）
-L4_RENDER_TIMEOUT=15             # 单页出图超时秒（两种后端都适用）；超时 / 渲染失败时改用简易图
+L4_RENDER_TIMEOUT=5             # 单页出图超时秒（两种后端都适用）；超时 / 渲染失败时改用简易图
 L4_JPEG_QUALITY=82               # 列表 JPEG 质量（40~95）；调低可减小体积、加快上传
-L4_RENDER_CACHE_TTL=0            # 出图结果缓存秒；0=不缓存。开启后相同 HTML 直接复用图片，
+L4_RENDER_CACHE_TTL=15            # 出图结果缓存秒；0=不缓存。开启后相同 HTML 直接复用图片，
                                  # 配合 L4_A2S_CACHE_TTL 可让短时间内的重复查询几乎零耗时
 L4_PLAYERS=4                     # 卡片里最多显示几名玩家；减少可缩短卡片、加快出图
 L4_NAME_STRIP_PATTERN='^Anne云服#\d+'  # 列表里去掉的服务器名前缀（正则），默认只匹配 Anne 云服：Anne云服#57[普通药役] → [普通药役]；留空不处理
@@ -373,7 +377,7 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `L4_ENABLE` | `true` | 总开关。`false` 时所有指令在规则层被拦截（仍注册但不响应），改了立即生效 |
+| `L4_ENABLE` | `true` | 关闭后拦截指令，启动时不注册本插件后台任务。修改配置后重启 |
 | `L4_IMAGE` | `true` | 关掉后 `l4help` / `云` / `云1` 全部走纯文字 |
 | `L4_CONNECT` | `true` | 查服回复末尾是否追加 `connect host:port` |
 | `L4_SHOW_IP` | `true` | 单服卡片底部是否画 `host:port` |
@@ -396,12 +400,12 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 
 | 字段 | 默认 | 说明 |
 |---|---|---|
-| `L4_RENDER_ENGINE` | `auto` | 出图后端：`auto` / `litehtml` / `playwright`；见上文「可选：回退到 Playwright」 |
+| `L4_RENDER_ENGINE` | `litehtml` | 出图后端：`auto` / `litehtml` / `playwright`；见上文「可选：回退到 Playwright」 |
 | `L4_IMAGE_PAGE_SIZE` | `30` | 组查询每张图最多几台服，超出自动分多张（1~200） |
 | `L4_IMAGE_MAX_SERVERS` | `0` | 组内服数超过此值时不出图、只回文字提示；0=不限 |
-| `L4_RENDER_TIMEOUT` | `15` | 单页出图超时秒（两种后端都适用），超时改用简易图 |
+| `L4_RENDER_TIMEOUT` | `5` | 单页出图超时秒（两种后端都适用），超时改用简易图 |
 | `L4_JPEG_QUALITY` | `82` | 列表 JPEG 质量（40~95） |
-| `L4_RENDER_CACHE_TTL` | `0` | 出图结果缓存秒；0=不缓存 |
+| `L4_RENDER_CACHE_TTL` | `15` | 出图结果缓存秒；0=不缓存 |
 | `L4_NAME_STRIP_PATTERN` | `'^Anne云服#\d+'` | 列表里去掉的服务器名前缀（正则），留空不处理 |
 
 ### 屏蔽
@@ -412,6 +416,18 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 | `L4_BLOCK_BUILTIN_WORDS` | `false` | 启用内置中文敏感词库（约 2100 词，只打码不隐藏） |
 
 ### 性能 / 巡检
+
+内置默认值适用于 4 核 4 GB 的 Linux 单进程实例，见 [推荐配置](docs/l4.env.example)。已有环境变量会覆盖默认值，调整后请重启 Bot。整组探测并发 16，单服和巡检并发 8。状态缓存 25 秒，离线记录 20 秒，图片缓存 15 秒。图片缓存命中要求页面内容一致。
+
+| 环境变量 | 默认值 | 说明 |
+|---|---|---|
+| `L4_DNS_TIMEOUT` / `L4_DNS_TTL` | 1.5 / 120 | 整组查询的解析超时和缓存秒数 |
+| `L4_GROUP_TIMEOUT` | 10 | 整组网络查询的总秒数 |
+| `L4_LIST_PLAYER_LIMIT` | 50 | 超过此规模时列表省略玩家名单 |
+| `L4_STALE_TTL` | 90 | 最近可用列表的保留秒数 |
+| `L4_WARM_GROUPS` / `L4_WARM_INTERVAL` | `[]` / 30 | 预热组名列表与周期秒数，例如 `["云"]` |
+| `L4_SIMPLE_LIST` | false | 启用后直接使用 PIL 简易列表 |
+
 
 见上文「数据目录」里的 dotenv 示例，共 10 项：`L4_A2S_CONCURRENCY`、
 `L4_A2S_TIMEOUT`、`L4_A2S_CACHE_TTL`、`L4_A2S_PROBE_TIMEOUT`、
@@ -429,8 +445,20 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 - **单服务器查询（`云1`）合并图片与 `connect host:port` 文本**：图片和 `connect host:port` 文本作为一条合并消息发出（受 `l4_connect` 配置控制），方便直接点链接加入服务器；
 - **单服务器卡（`云1`）长内容自动换行**：服务器名、地图名、connect IP 等超出 380px 卡片宽度时，会按像素宽度自动换行展示，图片高度随行数自动撑高；
 - **服务器列表（`云`）地图名溢出处理**：`.map-name` CSS 增加 `text-overflow: ellipsis`，超长地图名以省略号截断，不再撑破卡片；
-- **查服背景图按渲染类型拆分目录**（后续调整）：`/云`（服务器列表）从 `<data_dir>/custom_backgrounds/` 根目录的所有图片中随机抽一张，目录为空时回退到内置 `background.jpg`；`/云1`（单服务器卡）固定使用深蓝灰纯色，不加载任何图片。详见「自定义服务器列表背景图片」；
+- **查服背景图按渲染类型拆分目录**（后续调整）：`/云`（服务器列表）从 `<data_dir>/custom_backgrounds/` 根目录的所有图片中随机抽一张，目录为空时使用浅色主题底色；`/云1`（单服务器卡）使用与帮助图一致的主题。详见「自定义服务器列表背景图片」；
 - **数据路径统一由 `services/path_resolver.py` 决定**：组文件、sb_pages、自定义背景图、迁移脚本都从 `<cwd>/data/nonebot_plugin_l4d2_server/` 派生，不再各自写死相对路径。`l4_path` 配置项已移除（设了也不生效）。
+
+## 1.5.0 更新说明
+
+- 组查询默认共享 10 秒网络预算。超过 50 台的列表默认只显示状态和人数，单服和找人仍查询名单。可用 L4_LIST_PLAYER_LIMIT 调整。详见 [Linux 性能测试与调优](docs/linux-4c4g.md)。
+
+- 管理员发送 `l4添加组 云 https://anne.trygek.com/` 即可导入 Anne 官网 IP 页。每个编号仅保留默认主入口，忽略中转和运营商备选线路。使用 `云57` 查询官网 #57，`l4刷新组` 同步最新列表。
+
+- `l4all 2` 查看全服统计第 2 页，包括无响应的服务器。单组查询失败时会保留其他组的结果。
+- `l4find 云 玩家名 -p 2` 列出匹配的服务器。省略组名可跨组查找，`--text` 强制使用文字。只有一台匹配且所有查询均有响应时，默认沿用单服详情。每页条数由 `L4_TEXT_PAGE_SIZE` 控制，默认 15，可设 1～100。
+- `l4本地删除 1` 会显示服务器、地图名和大小。60 秒内回复 `确认删除` 才会删除。期间文件或序号变化会取消操作。
+- 上传支持 VPK、ZIP、RAR、7z。RAR 和 7z 需要系统 PATH 中有支持对应格式的 7-Zip 命令。安装跳过同名文件，解包只取 VPK。
+- 首次启动会尝试导入旧版 `data/L4D2` 下的手写服组和来源缓存。已有同名手写组不会自动绑定到新来源。修改来源前先抓取数据，写入中断后会在启动时恢复。请让单个机器人进程管理同一数据目录。
 
 ## v1.4.2 相对 v1.4.1 的变化
 

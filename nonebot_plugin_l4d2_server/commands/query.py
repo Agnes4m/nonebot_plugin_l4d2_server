@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
+import time
 from typing import Optional
 
 from nonebot import get_driver
 from nonebot.adapters import Event, Message
 from nonebot.consts import CMD_ARG_KEY, CMD_KEY, PREFIX_KEY
 from nonebot.log import logger
-from nonebot.matcher import Matcher
 from nonebot.params import CommandArg, CommandStart, RawCommand
 from nonebot.plugin import on_command
 from nonebot.typing import T_State
@@ -85,8 +85,14 @@ def refresh_server_command_rule() -> None:
 
 
 @l4_help.handle()
-async def _help_handler() -> None:
-    out = await build_help_image()
+async def _help_handler(args: Message = CommandArg()) -> None:
+    parts = args.extract_plain_text().split()
+    text = "--text" in parts
+    page = " ".join(p for p in parts if p != "--text") or "玩家"
+    if page not in {"玩家", "管理"}:
+        await UniMessage.text("用法：l4d2帮助 [玩家/管理] [--text]").finish()
+        return
+    out = await build_help_image(page, as_text=text or not config.l4_image)
     if isinstance(out, bytes):
         await UniMessage.image(raw=out).send()
     else:
@@ -198,6 +204,7 @@ async def _send_group(command: str, *, show_all: bool = False) -> None:
     默认只列有人的服务器，``show_all``（「云全」）列全部。
     """
     logger.info(Gm.outputing_group)
+    started = time.perf_counter()
     sent = failed = 0
     async for part in server_query.iter_group_output(
         command,
@@ -209,6 +216,7 @@ async def _send_group(command: str, *, show_all: bool = False) -> None:
             if isinstance(part, bytes)
             else UniMessage.text(part)
         )
+        sending = time.perf_counter()
         try:
             await out.send()
         except Exception as exc:
@@ -218,6 +226,11 @@ async def _send_group(command: str, *, show_all: bool = False) -> None:
             )
         else:
             sent += 1
+        finally:
+            now = time.perf_counter()
+            logger.info(
+                f"[l4] {command} page={sent + failed} send_ms={(now - sending) * 1000:.0f} elapsed_ms={(now - started) * 1000:.0f}",
+            )
     if not sent and not failed:
         await UniMessage.text(f"组「{command}」暂无服务器").finish()
     if failed:
@@ -228,8 +241,12 @@ async def _send_group(command: str, *, show_all: bool = False) -> None:
 
 
 @l4_list_all_servers.handle()
-async def _all_servers_handler() -> None:
-    text = await server_query.get_all_server_detail()
+async def _all_servers_handler(args: Message = CommandArg()) -> None:
+    raw = args.extract_plain_text().strip() or "1"
+    if not raw.isdecimal() or len(raw) > 8:
+        await UniMessage.text("用法：l4all [页码]").finish()
+        return
+    text = await server_query.get_all_server_detail(int(raw))
     for chunk in split_message(text.splitlines()) or [Sm.no_get]:
         await UniMessage.text(chunk).send()
 
@@ -272,32 +289,30 @@ async def _connect_handler(event: Event, args: Message = CommandArg()) -> None:
 
 
 @l4_find_player.handle()
-async def _find_player_handler(matcher: Matcher, args: Message = CommandArg()) -> None:
-    text = args.extract_plain_text().strip()
-    if not text:
+async def _find_player_handler(args: Message = CommandArg()) -> None:
+    tokens = args.extract_plain_text().split()
+    page = 1
+    plain = "--text" in tokens
+    if plain:
+        tokens.remove("--text")
+    if len(tokens) >= 2 and tokens[-2] == "-p":
+        if not tokens[-1].isdecimal() or len(tokens[-1]) > 8:
+            await UniMessage.text(
+                "用法：l4find [组名] 玩家名 [-p 页码] [--text]",
+            ).finish()
+            return
+        page = int(tokens[-1])
+        tokens = tokens[:-2]
+        plain = True
+    if not tokens:
         await UniMessage.text(Gm.add_name).finish()
         return
-
-    parts = text.split(" ", maxsplit=1)
-    if len(parts) == 1:
-        name = parts[0]
-        target_group = None
+    group = (
+        tokens.pop(0) if len(tokens) > 1 and tokens[0] in registry.group_names else None
+    )
+    out = await server_query.find_players(" ".join(tokens), group, page, plain=plain)
+    if isinstance(out, bytes):
+        await UniMessage.image(raw=out).send()
     else:
-        target_group, name = parts
-
-    groups = registry.group_names if target_group is None else [target_group]
-    for group in groups:
-        out = await server_query.query_group_servers(group)
-        for one in out:
-            for player in one["player"]:
-                if name in player.name:
-                    host, port = one["host"], one["port"]
-                    out_msg = await server_query.get_ip_server(f"{host}:{port}")
-                    if isinstance(out_msg, bytes):
-                        await UniMessage.image(raw=out_msg).send()
-                    else:
-                        await UniMessage.text(out_msg).send()
-                    # connect 行由 render_server_card 依据 l4_show_ip 一并输出，
-                    # 这里不再重复追加。
-                    await matcher.finish()
-    await UniMessage.text(Gm.no_player).finish()
+        for chunk in split_message(out.splitlines()):
+            await UniMessage.text(chunk).send()
