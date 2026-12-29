@@ -18,6 +18,7 @@ from . import (  # noqa: F401
     query,
     server_control,
     server_mgmt,
+    slots,
 )
 
 # 全部指令模块已导入，把 L4_ENABLE 总开关叠到它们身上。必须在上面这行之后，
@@ -35,4 +36,5 @@ __all__ = [
     "query",
     "server_control",
     "server_mgmt",
+    "slots",
 ]

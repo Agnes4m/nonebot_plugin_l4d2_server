@@ -223,6 +223,13 @@ class ConfigModel(BaseModel):
         description="判定「热服」的回看窗口秒；l4_history_hot_window 内出现过玩家的服"
         "参与加密采样。0=关闭加密采样（等价 l4_history_hot_interval=0）",
     )
+    l4_wait_interval: int = Field(
+        default=30,
+        ge=0,
+        description="等位检查间隔秒数，0 关闭",
+    )
+    l4_wait_ttl: int = Field(default=3600, ge=60, description="等位有效秒数")
+    l4_wait_max: int = Field(default=200, ge=1, description="等位登记上限")
     l4_watch_interval: int = Field(
         default=180,
         ge=0,

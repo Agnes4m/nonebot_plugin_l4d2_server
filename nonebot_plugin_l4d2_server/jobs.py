@@ -10,6 +10,7 @@ from nonebot.log import logger
 from .config import config
 
 JOBS = {
+    "l4_slot_check": "空位提醒",
     "l4_history_record": "历史记录",
     "l4_history_purge": "历史清理",
     "l4_history_hot": "热门巡检",
@@ -31,6 +32,20 @@ async def start_jobs() -> None:
     await _start_history_recorder()
     _start_history_hot_job()
     _start_watch_job()
+    if config.l4_wait_interval:
+        from nonebot_plugin_apscheduler import scheduler
+
+        from .services import slots
+
+        scheduler.add_job(
+            slots.check,
+            "interval",
+            seconds=config.l4_wait_interval,
+            id="l4_slot_check",
+            max_instances=1,
+            coalesce=True,
+            replace_existing=True,
+        )
     await asyncio.to_thread(
         purge_older_than,
         int(config.l4_history_retention_days),
