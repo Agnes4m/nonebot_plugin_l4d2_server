@@ -126,14 +126,10 @@ def _ping(server) -> str:
     return f"{latency * 1000:.0f} ms" if latency is not None else "未测得"
 
 
-def _render_server_image(server, players, host, port) -> bytes:
+def _render_server_image(server, players, address: str | None) -> bytes:
     name_lines = _wrap_line(" ".join(server.server_name.split()), theme_font(36), 870)
     map_lines = _wrap_line(" ".join(server.map_name.split()), theme_font(29), 875)
-    connect_lines = (
-        _wrap_line(f"connect {host}:{port}", theme_font(31), 904)
-        if config.l4_show_ip
-        else []
-    )
+    connect_lines = _wrap_line(address, theme_font(31), 904) if address else []
     top = 264
     metrics = top + 48 * len(name_lines) + 41 * len(map_lines) + 54
     table = metrics + 149
@@ -335,8 +331,10 @@ async def render_server_card(
     port: int,
     *,
     is_img: bool,
+    draw_address: bool = True,
 ) -> str | bytes:
     """Render single-server output. Returns bytes for image mode or str otherwise."""
     if not is_img:
         return _build_text_message(server, host, port)
-    return await asyncio.to_thread(_render_server_image, server, players, host, port)
+    address = f"connect {host}:{port}" if draw_address and config.l4_show_ip else None
+    return await asyncio.to_thread(_render_server_image, server, players, address)

@@ -169,7 +169,7 @@ async def _server_query_handler(
         await _send_group(command)
         return
 
-    msg = await server_query.get_server_detail(
+    msg, connect = await server_query.numbered_reply(
         command,
         server_id,
         is_img=config.l4_image,
@@ -183,19 +183,11 @@ async def _server_query_handler(
     logger.info(f"{Gm.outputing_group} {server_id}")
 
     if isinstance(msg, bytes):
-        out = UniMessage.image(raw=msg)
+        await UniMessage.image(raw=msg).send()
+        if connect:
+            await UniMessage.text(connect).send()
     else:
-        out = UniMessage.text(str(msg))
-
-    # 卡片（含兜底文字卡）在 l4_show_ip=true 时已经带了 connect 行，
-    # 这里只补 l4_show_ip 关闭、但用户仍希望要直连地址的情况。
-    if config.l4_connect and not config.l4_show_ip:
-        endpoint = server_query.find_endpoint(command, server_id)
-        if endpoint is not None:
-            host, port = endpoint
-            out += UniMessage.text(f"\nconnect {host}:{port}")
-
-    await out.send()
+        await UniMessage.text(msg).send()
 
 
 async def _send_group(command: str, *, show_all: bool = False) -> None:

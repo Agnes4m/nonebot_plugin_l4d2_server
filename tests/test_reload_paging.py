@@ -895,3 +895,27 @@ async def test_single_card_missing_ping_and_hidden_ip(monkeypatch):
     )
     monkeypatch.setattr(config, "l4_show_ip", True)
     assert await card("192.0.2.1", players) != pic
+
+
+async def test_numbered_reply_address_is_separate(monkeypatch):
+    host = "server.example"
+    monkeypatch.setattr(server_query, "find_endpoint", lambda *_: (host, 27015))
+    fetch = AsyncMock(side_effect=lambda *_: [(_info(1), [])])
+    monkeypatch.setattr(server_query.L4API, "a2s_info_batch", fetch)
+    monkeypatch.setattr(config, "l4_show_ip", True)
+    monkeypatch.setattr(config, "l4_connect", True)
+    reply = server_query.numbered_reply
+    pic, address = await reply("云", "1", is_img=True)
+    assert isinstance(pic, bytes)
+    assert address == "connect server.example:27015"
+    msg, extra = await reply("云", "1", is_img=False)
+    assert msg.count(address) == 1 and extra is None
+    monkeypatch.setattr(config, "l4_connect", False)
+    assert await reply("云", "1", is_img=True) == (pic, None)
+    monkeypatch.setattr(config, "l4_connect", True)
+    monkeypatch.setattr(config, "l4_show_ip", False)
+    assert await reply("云", "1", is_img=True) == (pic, None)
+    monkeypatch.setattr(config, "l4_show_ip", True)
+    fetch.side_effect = None
+    fetch.return_value = []
+    assert (await reply("云", "1", is_img=True))[1] is None

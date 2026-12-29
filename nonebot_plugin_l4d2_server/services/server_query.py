@@ -188,11 +188,25 @@ async def get_server_detail(
     is_img: bool = True,
 ) -> str | bytes | None:
     """Render a single server of ``command`` group; ``None`` = 组或 id 不存在。"""
+    msg, _ = await numbered_reply(command, server_id, is_img=is_img)
+    return msg
+
+
+async def numbered_reply(
+    command: str,
+    server_id: str,
+    *,
+    is_img: bool,
+) -> tuple[bytes | str | None, str | None]:
+    """同一次解析同时用于查服和复制地址，避免刷新组后编号变化。"""
     endpoint = find_endpoint(command, server_id)
     if endpoint is None:
-        return None
+        return None, None
     host, port = endpoint
-    return await _render_single(host, port, is_img)
+    msg = await _render_single(host, port, is_img, draw_address=False)
+    if isinstance(msg, bytes) and config.l4_connect and config.l4_show_ip:
+        return msg, f"connect {host}:{port}"
+    return msg, None
 
 
 async def iter_group_output(
@@ -343,7 +357,13 @@ async def iter_group_output(
     )
 
 
-async def _render_single(host: str, port: int, is_img: bool) -> bytes | str:
+async def _render_single(
+    host: str,
+    port: int,
+    is_img: bool,
+    *,
+    draw_address: bool = True,
+) -> bytes | str:
     info = await L4API.a2s_info_batch([(host, port)])
     if not info or info[0][0].max_players == 0:
         return MsgSm.server_outtime
@@ -358,6 +378,7 @@ async def _render_single(host: str, port: int, is_img: bool) -> bytes | str:
         host,
         port,
         is_img=is_img,
+        draw_address=draw_address,
     )
 
 

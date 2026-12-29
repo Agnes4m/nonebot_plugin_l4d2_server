@@ -379,8 +379,8 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 |---|---|---|
 | `L4_ENABLE` | `true` | 关闭后拦截指令，启动时不注册本插件后台任务。修改配置后重启 |
 | `L4_IMAGE` | `true` | 关掉后 `l4help` / `云` / `云1` 全部走纯文字 |
-| `L4_CONNECT` | `true` | 查服回复末尾是否追加 `connect host:port` |
-| `L4_SHOW_IP` | `true` | 单服卡片底部是否画 `host:port` |
+| `L4_CONNECT` | `true` | 按编号查服（如 `云1`）成功发送图片后，单独发送可复制的 `connect host:port`，需同时开启 `L4_SHOW_IP` |
+| `L4_SHOW_IP` | `true` | 是否展示直连地址。关闭时，编号查服也不会额外发送地址 |
 | `L4_PLAYERS` | `4` | 单服卡片最多显示几名玩家 |
 | `L4_STYLE` | `"default"` | 组卡片模板，`default` 或 `old` |
 | `L4_FONT` | `""` | PIL 字体路径；空则用包内 `render/fonts/loli.ttf`。路径不存在只 warning 回退 |
@@ -449,6 +449,8 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 - **数据路径统一由 `services/path_resolver.py` 决定**：组文件、sb_pages、自定义背景图、迁移脚本都从 `<cwd>/data/nonebot_plugin_l4d2_server/` 派生，不再各自写死相对路径。`l4_path` 配置项已移除（设了也不生效）。
 
 ## 1.5.0 更新说明
+
+- `云1` 等编号查服先发送详情图，再单独发送直连文字，长按即可复制。纯文字模式只显示一次地址。
 
 - 组查询默认共享 10 秒网络预算。超过 50 台的列表默认只显示状态和人数，单服和找人仍查询名单。可用 L4_LIST_PLAYER_LIMIT 调整。详见 [Linux 性能测试与调优](docs/linux-4c4g.md)。
 
