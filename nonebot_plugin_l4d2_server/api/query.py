@@ -350,6 +350,31 @@ class QueryClient(QueryCache):
                 )
         return None
 
+    async def _single_info(self, ip: tuple[str, int], *, retry: bool):
+        """Retry a dropped status request within the original timeout budget."""
+        started = time.monotonic()
+        first = min(self._probe_timeout, self._timeout / 2)
+        split = retry and first > 0 and self._probe_passes > 1
+        timeout = first if split else self._timeout
+        dns = self._dns.get(ip[0])
+        address = (dns[1], ip[1]) if dns and dns[0] > started else ip
+        try:
+            return await asyncio.wait_for(
+                a2s.ainfo(address, timeout=timeout, encoding="utf8"),
+                timeout,
+            )
+        except asyncio.TimeoutError:
+            remaining = self._timeout - (time.monotonic() - started)
+            if not split or remaining <= 0:
+                raise
+            logger.debug(f"A2S 单服首轮超时 {ip}，剩余 {remaining:.2f}s")
+            result = await asyncio.wait_for(
+                a2s.ainfo(ip, timeout=remaining, encoding="utf8"),
+                remaining,
+            )
+            logger.info(f"A2S 单服重试收到响应 {ip}")
+            return result
+
     async def _a2s_one(
         self,
         ip: Tuple[str, int],
@@ -360,48 +385,65 @@ class QueryClient(QueryCache):
     ) -> Tuple[a2s.SourceInfo, List[a2s.Player]]:
         key = self._cache_key(ip)
 
-        # 缓存命中：deepcopy 防止下游 mutate 污染条目。条目没查过玩家列表
-        # （players 为 None）而这次要玩家时，按未命中处理重新查。
-        if self._ttl > 0:
-            cached = self._cache_get(key)
-            if cached is not None and not (want_players and cached[1] is None):
-                server, players = deepcopy(cached)
-                server.steam_id = index  # type: ignore[attr-defined]
-                return server, (players or []) if want_players else []
+        cached = self._cache_get(key) if self._ttl > 0 else None
+        if report_error:
+            logger.debug(
+                f"[l4] A2S 单服 {ip} 状态缓存={cached is not None} "
+                f"名单缓存={cached is not None and cached[1] is not None} "
+                f"请求名单={want_players} timeout={self._timeout}s",
+            )
+        if cached and (
+            not want_players or cached[1] is not None or not cached[0].player_count
+        ):
+            server, players = deepcopy(cached)
+            server.steam_id = index
+            return server, (players or []) if want_players else []
 
-        # 并发 = 0（不限）时直接走裸 await，不引入 Semaphore 的额外等待开销。
-        ainfo_cm: contextlib.AbstractAsyncContextManager[Any] = (
-            self._sem if self._sem is not None else contextlib.AsyncExitStack()
-        )
+        cm = self._sem if self._sem is not None else contextlib.AsyncExitStack()
+        async with cm:
+            # 排队期间可能已有整组查询或巡检填充状态。
+            cached = self._cache_get(key) if self._ttl > 0 else None
+            if cached is None:
+                started = time.monotonic()
+                try:
+                    server = _checked_info(
+                        await self._single_info(
+                            ip,
+                            retry=report_error and want_players,
+                        ),
+                    )
+                except Exception as exc:
+                    # 查询期间若收到了同服有效状态，优先复用。
+                    cached = self._cache_get(key) if self._ttl > 0 else None
+                    if cached is None:
+                        elapsed = (time.monotonic() - started) * 1000
+                        if report_error:
+                            self.last_error = (
+                                f"{type(exc).__name__}（{elapsed:.0f} ms）"
+                            )
+                        log = logger.warning if report_error else logger.debug
+                        log(f"A2S 单服超时/失败 {ip} {elapsed:.0f}ms: {exc!r}")
+                        return _offline_result(index)
+                else:
+                    self._neg_cache.pop(key, None)
+                    cached = (deepcopy(server), None)
+                    self._cache_put(key, cached)
 
-        async with ainfo_cm:
-            players: Optional[List[a2s.Player]] = None
-            started = time.monotonic()
-            try:
-                server = await asyncio.wait_for(
-                    a2s.ainfo(ip, timeout=self._timeout, encoding="utf8"),
-                    timeout=self._timeout,
-                )
-                server = _checked_info(server)
-                server.steam_id = index  # type: ignore[attr-defined]
-            except Exception as exc:
-                log = logger.warning if report_error else logger.debug
-                elapsed = (time.monotonic() - started) * 1000
-                if report_error:
-                    self.last_error = f"{type(exc).__name__}（{elapsed:.0f} ms）"
-                log(f"A2S 单服超时/失败 {ip} {elapsed:.0f}ms: {exc!r}")
-                return _offline_result(index)
-
-            self._neg_cache.pop(key, None)
-            if want_players:
-                players = []
-                with contextlib.suppress(Exception):
+            server, players = deepcopy(cached)
+            server.steam_id = index
+            if want_players and server.player_count and players is None:
+                dns = self._dns.get(ip[0])
+                address = (dns[1], ip[1]) if dns and dns[0] > time.monotonic() else ip
+                try:
                     players = await asyncio.wait_for(
-                        a2s.aplayers(ip, timeout=self._timeout, encoding="utf8"),
+                        a2s.aplayers(address, timeout=self._timeout, encoding="utf8"),
                         timeout=self._timeout,
                     )
-
-        # 缓存里放独立拷贝：返回的 server / players 下游随便改（出图会改
-        # player.name），不会把缓存条目也改掉。
-        self._cache_put(key, deepcopy((server, players)))
-        return server, (players or []) if want_players else []
+                except Exception as exc:
+                    logger.debug(f"A2S 玩家名单查询失败 {ip}，保留服务器状态: {exc!r}")
+                else:
+                    # 不延长状态有效期，也不覆盖并发查询取得的新状态。
+                    item = self._cache.get(key)
+                    if item and item[1] is cached:
+                        self._cache[key] = (item[0], (cached[0], deepcopy(players)))
+            return server, (players or []) if want_players else []

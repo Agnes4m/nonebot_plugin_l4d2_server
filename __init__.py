@@ -5,10 +5,12 @@
 """
 
 import sys
-from pathlib import Path
+from importlib import import_module
 
-from nonebot import load_plugins
+from nonebot.log import logger
 
 if "nonebot_plugin_l4d2_server" not in sys.modules:
-    dir_ = Path(__file__).parent
-    load_plugins(str(dir_ / "nonebot_plugin_l4d2_server"))
+    logger.debug(f"[l4] 源码入口 {__name__} file={__file__}")
+    # 内层是一个完整插件，不能把 commands、api 等分别扫描为子插件。
+    _plugin = import_module(".nonebot_plugin_l4d2_server", __name__)
+    __plugin_meta__ = _plugin.__plugin_meta__

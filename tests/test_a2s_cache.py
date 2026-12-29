@@ -259,7 +259,7 @@ def test_players_not_fetched_do_not_satisfy_player_query():
 
         # 查过玩家之后，不要玩家的查询照样命中缓存
         asyncio.run(api.a2s_info_batch(ips, want_players=False))
-        assert ainfo_mock.await_count == 2
+        assert ainfo_mock.await_count == 1
 
 
 def test_clear_cache_forces_requery():
@@ -589,3 +589,54 @@ def test_probe_dead_server_still_skips_aplayers():
 
     assert aplayers_mock.await_count == 0, "离线服不查玩家"
     assert results[0][0].max_players == 0
+
+
+async def test_single_timeout_recovers_within_budget(monkeypatch):
+    api = _fresh_probe_api(timeout=2.5, probe_timeout=1, passes=2)
+    info = AsyncMock(side_effect=[asyncio.TimeoutError(), _make_source_info()])
+    monkeypatch.setattr(a2s, "ainfo", info)
+    monkeypatch.setattr(a2s, "aplayers", AsyncMock(return_value=[]))
+    ip = ("test.invalid", 13008)
+    api._dns[ip[0]] = (time.monotonic() + 60, "192.0.2.1")
+    result = await api.a2s_info_batch([ip])
+    assert result[0][0].max_players == 8
+    first, second = info.await_args_list
+    assert first.args[0] == ("192.0.2.1", 13008)
+    assert first.kwargs["timeout"] == 1
+    assert second.args[0] == ip
+    assert 0 < second.kwargs["timeout"] <= 2.5
+
+
+async def test_group_status_survives_player_timeout(monkeypatch):
+    api = _fresh_api()
+    ip = ("192.0.2.1", 13008)
+    info = AsyncMock(return_value=_make_source_info())
+    players = AsyncMock(side_effect=[asyncio.TimeoutError(), ["ok"]])
+    monkeypatch.setattr(a2s, "ainfo", info)
+    monkeypatch.setattr(a2s, "aplayers", players)
+    await api.a2s_info_batch([ip], probe=True, want_players=False)
+    expiry = api._cache[ip][0]
+    for expected in ([], ["ok"], ["ok"]):
+        result = await api.a2s_info_batch([ip])
+        assert result[0][0].max_players == 8
+        assert result[0][1] == expected
+    assert api._cache[ip][0] == expiry
+    assert info.await_count == 1
+    assert players.await_count == 2
+
+
+async def test_single_repeated_timeout_not_cached(monkeypatch):
+    api = _fresh_probe_api(timeout=0.1, probe_timeout=0.04, passes=2)
+    ip = ("192.0.2.1", 13008)
+    info = AsyncMock(
+        side_effect=[
+            asyncio.TimeoutError(),
+            asyncio.TimeoutError(),
+            _make_source_info(),
+        ],
+    )
+    monkeypatch.setattr(a2s, "ainfo", info)
+    monkeypatch.setattr(a2s, "aplayers", AsyncMock(return_value=[]))
+    assert (await api.a2s_info_batch([ip]))[0][0].max_players == 0
+    assert ip not in api._cache
+    assert (await api.a2s_info_batch([ip]))[0][0].max_players == 8
