@@ -483,6 +483,7 @@ async def _collect(
 
 @pytest.fixture
 def paging(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(config, "l4_compact_page_size", 0)
     monkeypatch.setattr(config, "l4_image_page_size", 30)
     monkeypatch.setattr(config, "l4_image_max_servers", 0)
 
@@ -919,3 +920,28 @@ async def test_numbered_reply_address_is_separate(monkeypatch):
     fetch.side_effect = None
     fetch.return_value = []
     assert (await reply("云", "1", is_img=True))[1] is None
+
+
+@pytest.mark.parametrize("count,sizes", [(31, [31]), (128, [128]), (129, [65, 64])])
+async def test_compact_pages(monkeypatch, count, sizes):
+    _mock_query(monkeypatch, _out(count + 1, offline={count + 1}))
+    calls = []
+
+    def render(title, hint, chunk, offline, caption, *, compact):
+        assert compact
+        calls.append(([s["id_"] for s in chunk], offline))
+        return b"img"
+
+    monkeypatch.setattr(server_query, "render_simple_list", render)
+    assert await _collect(show_all=True) == [b"img"] * len(sizes)
+    assert [len(ids) for ids, _ in calls] == sizes
+    assert [i for ids, _ in calls for i in ids] == list(range(1, count + 1))
+    assert [offline for _, offline in calls] == [[]] * (len(sizes) - 1) + [
+        [f"云{count + 1}"]
+    ]
+
+
+async def test_compact_active_only(monkeypatch):
+    _mock_query(monkeypatch, _out(128, empty=set(range(44, 129))))
+    (pic,) = await _collect()
+    assert Image.open(io.BytesIO(pic)).size == (1000, 408 + 78 * 22)

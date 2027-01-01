@@ -199,18 +199,40 @@ def _render_server_image(server, players, address: str | None) -> bytes:
     return _encode(img)
 
 
+def _compact_cell(d, item: dict, x: int, y: int) -> None:
+    srv = item["server"]
+    count, cap = srv.player_count, srv.max_players
+    state, label, color = status(count, cap)
+    bg = {"full": "#FCE8D9", "open": "#D9F0E7"}.get(state, "#E7EBED")
+    d.rounded_rectangle((x, y, x + 472, y + 70), 10, fill="white")
+    d.rounded_rectangle((x + 5, y + 5, x + 91, y + 65), 8, fill=bg)
+    tag = f"{item['command']}{item['id_']}"
+    if fit(tag, 24, 81) != tag:
+        tag = f"#{item['id_']}"
+    _write(d, x + 48, y + 35, tag, 24, color, anchor="mm", bold=True)
+    name = item.get("name") or srv.server_name
+    _write(d, x + 103, y + 19, fit(name, 22, 258), 22, bold=True)
+    _write(d, x + 103, y + 51, fit(srv.map_name, 19, 175), 19, "#506573")
+    _write(d, x + 361, y + 51, fit(_ping(srv), 17, 80), 17, "#506573", anchor="rm")
+    _write(d, x + 418, y + 19, f"{count}/{cap}", 24, color, anchor="mm", bold=True)
+    _write(d, x + 418, y + 50, label, 19, color, anchor="mm")
+
+
 def render_simple_list(
     title: str,
     hint: str,
     servers: list[dict],
     offline_ids: list[str],
     caption: tuple[str, str] | None = None,
+    *,
+    compact: bool = False,
 ) -> bytes:
     """Compact fallback for large groups without player details."""
     offline = (
         _wrap_line("   ".join(offline_ids), theme_font(26), 865) if offline_ids else []
     )
-    bottom = 324 + 119 * len(servers) + (90 + 40 * len(offline) if offline else 0)
+    height = 78 * ((len(servers) + 1) // 2) if compact else 119 * len(servers)
+    bottom = 324 + height + (90 + 40 * len(offline) if offline else 0)
     img = Image.new("RGB", (WIDTH, bottom + 84), PAPER)
     d = ImageDraw.Draw(img)
     header(d, *(caption or ("服务器列表", title)))
@@ -229,7 +251,10 @@ def render_simple_list(
         bold=True,
     )
     y = 324
-    for item in servers:
+    for index, item in enumerate(servers):
+        if compact:
+            _compact_cell(d, item, 20 + 488 * (index % 2), 324 + 78 * (index // 2))
+            continue
         srv = item["server"]
         count, cap = srv.player_count, srv.max_players
         _, label, color = status(count, cap)
@@ -265,6 +290,7 @@ def render_simple_list(
                 fill=color,
             )
         y += 119
+    y = 324 + height
     if offline:
         d.rounded_rectangle((28, y, 972, bottom - 16), radius=14, fill="#FFEED9")
         _write(

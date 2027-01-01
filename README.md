@@ -316,7 +316,8 @@ L4_WORKSHOP_CONCURRENCY=3        # 批量下载并发上限（1~8）
 
 # 出图
 L4_RENDER_ENGINE=litehtml            # 出图后端：auto / litehtml / playwright（Chromium）
-L4_IMAGE_PAGE_SIZE=30            # 组查询每张图最多几台服，超出自动分多张发送（1~200）
+L4_IMAGE_PAGE_SIZE=30            # 普通详情图每页容量（1~200）
+L4_COMPACT_PAGE_SIZE=128        # 超过普通页容量自动切双栏，0 恢复原分页
 L4_RENDER_TIMEOUT=5             # 单页出图超时秒（两种后端都适用）；超时 / 渲染失败时改用简易图
 L4_JPEG_QUALITY=82               # 列表 JPEG 质量（40~95）；调低可减小体积、加快上传
 L4_RENDER_CACHE_TTL=15            # 出图结果缓存秒；0=不缓存。开启后相同 HTML 直接复用图片，
@@ -414,7 +415,8 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 | 字段 | 默认 | 说明 |
 |---|---|---|
 | `L4_RENDER_ENGINE` | `litehtml` | 出图后端：`auto` / `litehtml` / `playwright`；见上文「可选：回退到 Playwright」 |
-| `L4_IMAGE_PAGE_SIZE` | `30` | 组查询每张图最多几台服，超出自动分多张（1~200） |
+| `L4_IMAGE_PAGE_SIZE` | `30` | 普通详情图每页容量（1~200） |
+| `L4_COMPACT_PAGE_SIZE` | `128` | 按实际显示台数判断。默认 31~128 台用一张双栏图，更多时均匀分页。发送「云43」查玩家详情。设为 0 恢复原分页 |
 | `L4_IMAGE_MAX_SERVERS` | `0` | 组内服数超过此值时不出图、只回文字提示；0=不限 |
 | `L4_RENDER_TIMEOUT` | `5` | 单页出图超时秒（两种后端都适用），超时改用简易图 |
 | `L4_JPEG_QUALITY` | `82` | 列表 JPEG 质量（40~95） |

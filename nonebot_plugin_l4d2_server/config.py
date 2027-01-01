@@ -171,11 +171,17 @@ class ConfigModel(BaseModel):
         le=100,
         description="全服及玩家查询每页条数",
     )
+    l4_compact_page_size: int = Field(
+        default=128,
+        ge=0,
+        le=128,
+        description="超过普通页容量后改用双栏总览，每页最多台数。0 关闭",
+    )
     l4_image_page_size: int = Field(
         default=30,
         ge=1,
         le=200,
-        description="组查询出图时每张图最多放多少台服，超出自动分成多张图逐条发送。"
+        description="普通详情图每页容量，超出后优先使用双栏总览。"
         "单张长图太高会明显变慢、更占内存（litehtml 是整张位图渲染）",
     )
     l4_name_strip_pattern: str = Field(

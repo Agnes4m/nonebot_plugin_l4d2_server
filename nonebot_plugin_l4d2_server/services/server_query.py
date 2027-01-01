@@ -219,9 +219,7 @@ async def iter_group_output(
 
     - 默认（``云``）只列有人的服务器；``show_all``（``云全``）列出全部在线服，
       并在最后一页附上不在线列表。
-    - 图片：要列的服按 ``l4_image_page_size`` 分页，每页单独出图。一张装下
-      上百台的长图过高，出图更慢更占内存（litehtml 整张位图渲染），
-      在 QQ 里也会缩成看不清的长条；分页后每张 2400px 左右。
+    - 图片：超出普通页容量时可改为双栏总览，超过总览容量再均匀分页。
     - 某页出图失败后，这一页和本次查询后面的页都改用纯 PIL
       简易图，不再每页各等一次超时。
     - 文字（``l4_image`` 关闭）：每台一行，按消息长度切成多条。
@@ -312,8 +310,16 @@ async def iter_group_output(
         return
 
     size = int(config.l4_image_page_size)
+    compact = bool(config.l4_compact_page_size and len(cards) > size)
+    if compact:
+        limit = config.l4_compact_page_size
+        page_count = (len(cards) + limit - 1) // limit
+        size = (len(cards) + page_count - 1) // page_count
+        hint = f"发送「{command}{cards[0]['id_']}」查看玩家和时长"
+        if not show_all:
+            hint += f"    /    「{command}全」查看全部"
     pages = [cards[i : i + size] for i in range(0, len(cards), size)] or [[]]
-    use_browser = not config.l4_simple_list
+    use_browser = not compact and not config.l4_simple_list
     for no, chunk in enumerate(pages, start=1):
         t_page = time.perf_counter()
         title = heading + (f" · 第 {no}/{len(pages)} 页" if len(pages) > 1 else "")
@@ -343,6 +349,7 @@ async def iter_group_output(
                 chunk,
                 page_offline,
                 caption,
+                compact=compact,
             )
         logger.info(
             f"[l4] {command} 组查询 第 {no}/{len(pages)} 页：{len(chunk)} 服 | "
