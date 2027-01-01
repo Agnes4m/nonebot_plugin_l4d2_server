@@ -146,7 +146,7 @@ async def test_slow_system_lookup_single_and_warmup(monkeypatch):
     monkeypatch.setattr(config, "l4_group_timeout", 0.08)
     monkeypatch.setattr(config, "l4_single_dns_timeout", 0.5)
 
-    async def slow(*args, **kwargs):
+    async def slow(*_args, **_kwargs):
         await asyncio.sleep(0.06)
         return [(socket.AF_INET, 0, 0, "", ("192.0.2.5", 0))]
 
@@ -160,3 +160,45 @@ async def test_slow_system_lookup_single_and_warmup(monkeypatch):
     rows = await api.a2s_info_batch([("slow.test", 13002)])
     assert rows[0][0].max_players == 8
     assert dns.await_count == 2
+
+
+async def test_health_and_snapshot(monkeypatch):
+    api = l4d2.L4D2Api()
+    monkeypatch.setattr(query, "L4API", api)
+    monkeypatch.setattr(config, "l4_stale_ttl", 90)
+    api._ttl = 0
+    key = ("192.0.2.7", 27015)
+    success = info()
+    success.ping = 0.075
+    monkeypatch.setattr(l4d2.a2s, "ainfo", AsyncMock(return_value=success))
+    await api.a2s_info_batch([key], want_players=False, probe=True)
+    monkeypatch.setattr(l4d2.a2s, "ainfo", AsyncMock(side_effect=TimeoutError()))
+    out = await query._render_single(*key, is_img=False)
+    assert "快照" in out and "超时" in out and "3/8" in out
+    assert "1/2" in api.health.summary(key) and "75 ms" in api.health.summary(key)
+    api.clear_cache()
+    assert "快照" not in await query._render_single(*key, is_img=False)
+
+
+def test_adaptive_health_bounds():
+    from nonebot_plugin_l4d2_server.api.health import Health
+
+    health = Health(16)
+    health.adjust(20, 0, 15)
+    assert health.limit == 12
+    for _ in range(10):
+        health.adjust(20, 8, 0)
+    assert health.limit == 4
+    for _ in range(10):
+        health.adjust(20, 0, 0)
+    assert health.limit == 16
+
+
+def test_chapters_and_overrides(monkeypatch):
+    from nonebot_plugin_l4d2_server.services.maps import map_label
+
+    assert map_label("C1M2_streets") == "死亡中心 · 第2章"
+    assert map_label("maps/l4d2_city17_03.bsp") == "城市17 · 第3章"
+    assert map_label("自定义 1:天台") == "自定义 1:天台"
+    monkeypatch.setattr(config, "l4_map_aliases", {"abc": "新地图"})
+    assert map_label("abc_m4_end") == "新地图 · 第4章"

@@ -68,7 +68,7 @@ def _server_line(s: OutServer) -> str:
     """一台服一行：编号 / 人数 / 地图放前面，名字最长、放最后。"""
     srv = s["server"]
     if srv.max_players == 0:
-        return f"{s['command']}{s['id_']}  离线"
+        return f"{s['command']}{s['id_']}  无响应"
     return (
         f"{s['command']}{s['id_']}  {srv.player_count}/{srv.max_players}  "
         f"{srv.map_name}  {s.get('name') or srv.server_name}"

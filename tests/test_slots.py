@@ -113,3 +113,29 @@ async def test_picture_and_connect(bot, monkeypatch):
     msg = bot.send_group_msg.await_args_list[0].kwargs["message"]
     assert [seg.type for seg in msg] == ["at", "text", "image"]
     assert msg[0].data["qq"] == "11"
+
+
+async def test_player_alert_scope_retry_and_exact_match(bot, monkeypatch):
+    from nonebot_plugin_l4d2_server.services import friends
+
+    monkeypatch.setattr(friends, "registry", slots.registry)
+    monkeypatch.setattr(friends, "get_bots", slots.get_bots)
+    player = SimpleNamespace(name="小明2")
+
+    async def scan(tags, **_kwargs):
+        for tag in tags:
+            yield tag, [{"id_": "1", "player": [player]}]
+
+    monkeypatch.setattr(friends.server_query, "scan_groups", scan)
+    assert "已登记" in friends.manage(OWNER, ["--提醒", "云", "小明"])
+    friends.manage(("123", 100, 12), ["--取消"])
+    await friends.check()
+    bot.send_group_msg.assert_not_awaited()
+    player.name = "小明"
+    bot.send_group_msg.side_effect = TimeoutError()
+    await friends.check()
+    assert friends.pending()
+    bot.send_group_msg.side_effect = None
+    await friends.check()
+    assert "云1" in str(bot.send_group_msg.await_args.kwargs["message"])
+    assert not friends.pending()

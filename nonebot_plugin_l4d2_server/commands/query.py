@@ -39,7 +39,7 @@ SHOW_ALL_SUFFIX = "全"
 
 
 async def _server_command_filter(state: T_State) -> bool:
-    """规则层过滤：服务器组指令后只能为空、纯数字或「全」。
+    """规则层过滤：服务器组指令后只能为空、纯数字或已知筛选词。
 
     比如「云」「云1」「云12」「云全」通过；「云云」「云abc」「云1a」拒绝，
     不会进入 ``l4_request`` handler。配合 ``CommandRule`` 一起使用。
@@ -53,7 +53,12 @@ async def _server_command_filter(state: T_State) -> bool:
     if cmd_arg is None:
         return True
     arg_text = cmd_arg.extract_plain_text().strip()
-    return not arg_text or arg_text.isdigit() or arg_text == SHOW_ALL_SUFFIX
+    return (
+        not arg_text
+        or arg_text.isdigit()
+        or arg_text == SHOW_ALL_SUFFIX
+        or arg_text in server_query.GROUP_MODES
+    )
 
 
 def refresh_server_command_rule() -> None:
@@ -155,6 +160,9 @@ async def _server_query_handler(
         command = "云"
 
     raw: Optional[str] = args.extract_plain_text().strip()
+    if raw in server_query.GROUP_MODES:
+        await _send_group(command, mode=raw)
+        return
     if raw == SHOW_ALL_SUFFIX:
         await _send_group(command, show_all=True)
         return
@@ -190,7 +198,11 @@ async def _send_single(msg: str | bytes, connect: str | None = None) -> bool:
     if isinstance(msg, bytes) and connect:
         parts.append(connect)
     for index, part in enumerate(parts, 1):
-        out = UniMessage.image(raw=part) if isinstance(part, bytes) else UniMessage.text(part)
+        out = (
+            UniMessage.image(raw=part)
+            if isinstance(part, bytes)
+            else UniMessage.text(part)
+        )
         try:
             await out.send()
         except Exception as exc:
@@ -201,7 +213,7 @@ async def _send_single(msg: str | bytes, connect: str | None = None) -> bool:
     return True
 
 
-async def _send_group(command: str, *, show_all: bool = False) -> None:
+async def _send_group(command: str, *, show_all: bool = False, mode: str = "") -> None:
     """整组查询：一页一张图逐条发送，某条发送失败不影响后面的页。
 
     默认只列有人的服务器，``show_all``（「云全」）列全部。
@@ -213,6 +225,7 @@ async def _send_group(command: str, *, show_all: bool = False) -> None:
         command,
         is_img=config.l4_image,
         show_all=show_all,
+        mode=mode,
     ):
         out = (
             UniMessage.image(raw=part)
@@ -289,8 +302,19 @@ async def _connect_handler(event: Event, args: Message = CommandArg()) -> None:
 
 
 @l4_find_player.handle()
-async def _find_player_handler(args: Message = CommandArg()) -> None:
+async def _find_player_handler(event: Event, args: Message = CommandArg()) -> None:
     tokens = args.extract_plain_text().split()
+    if tokens and tokens[0] in {"--提醒", "--取消", "--列表"}:
+        from nonebot.adapters.onebot.v11 import GroupMessageEvent
+
+        from ..services import friends
+        from .slots import owner
+
+        if not isinstance(event, GroupMessageEvent):
+            await UniMessage.text("找人提醒仅支持 OneBot V11 群聊").finish()
+            return
+        await UniMessage.text(friends.manage(owner(event), tokens)).finish()
+        return
     page = 1
     plain = "--text" in tokens
     if plain:

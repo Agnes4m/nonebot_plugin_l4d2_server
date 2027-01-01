@@ -138,7 +138,8 @@ def _render_server_image(server, players, address: str | None) -> bytes:
     img = Image.new("RGB", (WIDTH, h), PAPER)
     d = ImageDraw.Draw(img)
     vac = "已启用" if getattr(server, "vac_enabled", False) else "未启用"
-    header(d, "服务器详情", f"{server.folder}     /     VAC {vac}")
+    access = "需要密码" if getattr(server, "password_protected", False) else "公开"
+    header(d, "服务器详情", f"{server.folder}     /     {access}     /     VAC {vac}")
     d.rounded_rectangle((32, top, 968, metrics - 15), radius=16, fill="white")
     y = top + 43
     for line in name_lines:
@@ -173,11 +174,35 @@ def _render_server_image(server, players, address: str | None) -> bytes:
             anchor="mm",
             bold=True,
         )
+    d.rounded_rectangle((51, metrics + 115, 313, metrics + 122), 3, fill="#DCE8E4")
+    if count and cap:
+        d.rounded_rectangle(
+            (
+                51,
+                metrics + 115,
+                51 + max(7, int(262 * min(count / cap, 1))),
+                metrics + 122,
+            ),
+            3,
+            fill=color,
+        )
     d.rounded_rectangle((32, table, 968, bottom - 24), radius=16, fill="white")
+    d.rounded_rectangle((51, metrics + 115, 313, metrics + 122), 3, fill="#DCE8E4")
+    if count and cap:
+        d.rounded_rectangle(
+            (
+                51,
+                metrics + 115,
+                51 + max(7, int(262 * min(count / cap, 1))),
+                metrics + 122,
+            ),
+            3,
+            fill=color,
+        )
     d.rounded_rectangle((32, table, 968, table + 70), radius=16, fill="#D6E5DE")
     d.rectangle((32, table + 36, 968, table + 70), fill="#D6E5DE")
     for x, text, anchor in [
-        (60, "玩家", "lm"),
+        (60, f"玩家名单 · {len(players)}", "lm"),
         (618, "得分", "rm"),
         (924, "在线时长", "rm"),
     ]:
@@ -188,9 +213,20 @@ def _render_server_image(server, players, address: str | None) -> bytes:
     for i, player in enumerate(players):
         if i:
             d.line((56, y - 35, 940, y - 35), fill="#E3EBE8", width=2)
-        _write(d, 61, y, fit(player.name, 31, 425) or "匿名玩家", 31)
+        d.rounded_rectangle((55, y - 21, 104, y + 21), 8, fill="#D6E5DE")
+        _write(d, 80, y, f"{i + 1:02}", 21, TEAL, anchor="mm", bold=True)
+        _write(d, 120, y, fit(player.name, 30, 359) or "匿名玩家", 30, bold=True)
         _write(d, 618, y, fit(player.score, 31, 122), 31, TEAL, anchor="rm", bold=True)
-        _write(d, 924, y, fit(_format_dur(player.duration), 29, 270), 29, anchor="rm")
+        _write(
+            d,
+            924,
+            y,
+            fit(_format_dur(player.duration), 29, 270),
+            29,
+            TEAL,
+            anchor="rm",
+            bold=True,
+        )
         y += 70
     if connect_lines:
         d.rectangle((0, bottom, WIDTH, h), fill=INK)

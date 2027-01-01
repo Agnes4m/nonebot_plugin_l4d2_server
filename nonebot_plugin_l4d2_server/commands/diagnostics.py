@@ -22,7 +22,8 @@ async def _(args: Message = CommandArg()) -> None:
         lines = diagnostics.status_lines(args.extract_plain_text().strip())
     except (ValueError, OSError) as exc:
         lines = [f"读取状态失败：{exc}"]
-    await UniMessage.text("\n".join(lines)).finish()
+    for chunk in split_message(lines):
+        await UniMessage.text(chunk).send()
 
 
 @sources.handle()

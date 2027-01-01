@@ -10,7 +10,7 @@ from nonebot_plugin_alconna import UniMessage
 from ..messages import split_message
 from ..services import slots
 
-wait = on_command("l4等位")
+wait = on_command("l4等位", aliases={"l4蹲位"})
 stop = on_command("l4取消等位")
 listing = on_command("l4等位列表")
 

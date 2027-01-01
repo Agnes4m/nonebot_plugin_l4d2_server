@@ -30,6 +30,10 @@ class ConfigModel(BaseModel):
         description="单服务器查询时是否展示ip直连地址",
     )
     l4_local: List[str] = Field(default=[], description="本地服务器路径列表")
+    l4_map_aliases: dict[str, str] = Field(
+        default_factory=dict,
+        description="地图代码或战役前缀对应中文名",
+    )
     l4_map_index: int = Field(default=0, description="地图索引")
     l4_permission: int = Field(
         default=1,
@@ -69,7 +73,7 @@ class ConfigModel(BaseModel):
     l4_stale_ttl: int = Field(
         default=90,
         ge=0,
-        description="整组无响应时允许带时间标记的上次结果，0 关闭",
+        description="单服或整组无响应时允许带时间标记的上次结果，0 关闭",
     )
     l4_warm_groups: list[str] = Field(
         default_factory=list,
@@ -234,6 +238,11 @@ class ConfigModel(BaseModel):
         ge=0,
         description="判定「热服」的回看窗口秒；l4_history_hot_window 内出现过玩家的服"
         "参与加密采样。0=关闭加密采样（等价 l4_history_hot_interval=0）",
+    )
+    l4_friend_interval: int = Field(
+        default=120,
+        ge=0,
+        description="有订阅时找人间隔秒数，0 关闭",
     )
     l4_wait_interval: int = Field(
         default=30,

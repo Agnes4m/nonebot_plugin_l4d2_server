@@ -604,13 +604,13 @@ async def test_text_mode_follows_the_same_filter(monkeypatch):
     parts = await _collect(is_img=False, show_all=True)
 
     render.assert_not_awaited()
-    assert "云9  离线" not in default and "云10  0/8" not in default
+    assert "云9  无响应" not in default and "云10  0/8" not in default
     assert "云1  3/8" in default and "云全" in default
     assert len(parts) > 1
     assert all(isinstance(p, str) and len(p) <= messages.MAX_TEXT_CHARS for p in parts)
     everything = "\n".join(parts)
     assert (
-        "云9  离线" in everything
+        "云9  无响应" in everything
         and "云10  0/8" in everything
         and "云150  3/8" in everything
     )
@@ -927,7 +927,7 @@ async def test_compact_pages(monkeypatch, count, sizes):
     _mock_query(monkeypatch, _out(count + 1, offline={count + 1}))
     calls = []
 
-    def render(title, hint, chunk, offline, caption, *, compact):
+    def render(_title, _hint, chunk, offline, _caption, *, compact):
         assert compact
         calls.append(([s["id_"] for s in chunk], offline))
         return b"img"
@@ -937,7 +937,7 @@ async def test_compact_pages(monkeypatch, count, sizes):
     assert [len(ids) for ids, _ in calls] == sizes
     assert [i for ids, _ in calls for i in ids] == list(range(1, count + 1))
     assert [offline for _, offline in calls] == [[]] * (len(sizes) - 1) + [
-        [f"云{count + 1}"]
+        [f"云{count + 1}"],
     ]
 
 
@@ -945,3 +945,37 @@ async def test_compact_active_only(monkeypatch):
     _mock_query(monkeypatch, _out(128, empty=set(range(44, 129))))
     (pic,) = await _collect()
     assert Image.open(io.BytesIO(pic)).size == (1000, 408 + 78 * 22)
+
+
+async def test_modes_preserve_ids(monkeypatch):
+    rows = _out(5, offline={5}, empty={2})
+    rows[0]["server"].player_count = 8
+    rows[2]["server"].password_protected = True
+    _mock_query(monkeypatch, rows)
+    render = _mock_render(monkeypatch, return_value=b"x")
+    for mode, ids in [("", [3, 4, 1]), ("空", [2]), ("缺", [3, 4]), ("推荐", [4])]:
+        assert [p async for p in server_query.iter_group_output("云", mode=mode)] == [
+            b"x",
+        ]
+        assert [r["id_"] for r in render.await_args.args[0]] == ids
+
+
+@pytest.mark.parametrize("style", ["default", "old"])
+async def test_issue72_single_group_beside_larger_group(data_dir, monkeypatch, style):
+    _write(data_dir / "dt.json", {"dt": _servers(1)})
+    _write(data_dir / "云.json", {"云": _servers(3, "10.0.1")})
+    reg = ServerRegistry()
+    await reg.load_all()
+    monkeypatch.setattr(server_query, "registry", reg)
+    monkeypatch.setattr(config, "l4_style", style)
+
+    async def query(ips, **_kwargs):
+        return [(_info(i), []) for i in range(1, len(ips) + 1)]
+
+    monkeypatch.setattr(server_query.L4API, "a2s_info_batch", query)
+    for tag, size in [("dt", 1), ("云", 3), ("dt", 1)]:
+        rows = await server_query.query_group_servers(tag)
+        assert len(rows) == size
+        html = await server_list._build_html(rows, heading=tag, hint="", offline_ids=[])
+        assert f"{tag}1:" in html
+        assert (f"{tag}2:" in html) == (size > 1)

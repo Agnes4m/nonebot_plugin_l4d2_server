@@ -18,6 +18,7 @@ from ..registry import registry
 from ..render.server_card import render_server_card
 from ..store.transaction import atomic, encode
 from . import blocklist
+from .maps import map_label
 
 
 class Wait(BaseModel):
@@ -112,6 +113,8 @@ async def _card(server, players, host, port):
         return None
     try:
         masked = copy(server)
+        if hasattr(masked, "map_name"):
+            masked.map_name = map_label(masked.map_name)
         masked.server_name = blocklist.mask(server.server_name)
         data = await render_server_card(
             masked,

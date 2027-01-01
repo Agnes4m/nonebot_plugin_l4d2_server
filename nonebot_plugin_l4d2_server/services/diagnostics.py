@@ -48,10 +48,14 @@ def status_lines(tag: str = "") -> list[str]:
         f"出图 {resolve_engine() if config.l4_image else '已关闭'} · 组超时 {config.l4_group_timeout:g}s",
         f"已加载 {len(registry.group_names)} 组",
         f"缓存 · {stats}",
+        f"快扫并发 {L4API.health.limit}/{L4API.health.ceiling}",
         f"最近整组 · {L4API.last_batch}",
         f"最近单服错误 · {L4API.last_error}",
         "已注册任务 · " + ("、".join(active) or "无"),
     ]
     if tag:
         lines.extend(source_lines(tag))
+        for row in registry.get(tag) or []:
+            key = (row["host"], int(row["port"]))
+            lines.append(f"{tag}{row['id']} · {L4API.health.summary(key)}")
     return lines

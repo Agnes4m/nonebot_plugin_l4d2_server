@@ -12,6 +12,7 @@ from .config import config
 
 JOBS = {
     "l4_dns_warmup": "DNS 预解析",
+    "l4_friend_check": "找人提醒",
     "l4_slot_check": "空位提醒",
     "l4_history_record": "历史记录",
     "l4_history_purge": "历史清理",
@@ -37,12 +38,13 @@ async def warm_dns() -> None:
 async def start_jobs() -> None:
     if not config.l4_enable:
         return
+    from nonebot_plugin_apscheduler import scheduler
+
+    from .services import friends, slots
     from .services.favorite import init_favorite_scheduler
     from .services.history import purge_older_than
 
     if config.l4_dns_ttl:
-        from nonebot_plugin_apscheduler import scheduler
-
         scheduler.add_job(
             warm_dns,
             "interval",
@@ -59,16 +61,17 @@ async def start_jobs() -> None:
     await _start_history_recorder()
     _start_history_hot_job()
     _start_watch_job()
-    if config.l4_wait_interval:
-        from nonebot_plugin_apscheduler import scheduler
-
-        from .services import slots
-
+    for job_id, callback, interval in (
+        ("l4_friend_check", friends.check, config.l4_friend_interval),
+        ("l4_slot_check", slots.check, config.l4_wait_interval),
+    ):
+        if not interval:
+            continue
         scheduler.add_job(
-            slots.check,
+            callback,
             "interval",
-            seconds=config.l4_wait_interval,
-            id="l4_slot_check",
+            seconds=max(30, interval) if job_id == "l4_friend_check" else interval,
+            id=job_id,
             max_instances=1,
             coalesce=True,
             replace_existing=True,

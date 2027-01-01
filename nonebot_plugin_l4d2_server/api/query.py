@@ -6,7 +6,7 @@ import ipaddress
 import socket
 import time
 from copy import deepcopy
-from typing import Any, List, Optional, Tuple
+from typing import Any, List, Tuple
 
 import a2s
 from a2s.exceptions import BrokenMessageError
@@ -225,9 +225,16 @@ class QueryClient(QueryCache):
                 ipaddress.ip_address(host)
             except ValueError:
                 pending.add(host)
-        await asyncio.gather(*(self._resolve_host(host, single=True) for host in pending))
+        await asyncio.gather(
+            *(self._resolve_host(host, single=True) for host in pending),
+        )
 
-    async def _resolve_batch(self, hosts: set[str], *, single: bool = False) -> dict[str, str | None]:
+    async def _resolve_batch(
+        self,
+        hosts: set[str],
+        *,
+        single: bool = False,
+    ) -> dict[str, str | None]:
         now = time.monotonic()
         addresses: dict[str, str | None] = {}
         missing = []
@@ -245,7 +252,9 @@ class QueryClient(QueryCache):
             else:
                 addresses[host] = host
         if missing:
-            values = await asyncio.gather(*(self._resolve_host(h, single=single) for h in missing))
+            values = await asyncio.gather(
+                *(self._resolve_host(h, single=single) for h in missing),
+            )
             for host, value in zip(missing, values):
                 history = self._candidates(host)
                 addresses[host] = value or (history[0] if history else None)
@@ -317,6 +326,14 @@ class QueryClient(QueryCache):
             for i in [*pending, *need_players]
             if addr.get(ip_list[i][0])
         }
+        fresh_indices = pending.copy()
+        reasons = {i: "域名解析失败" for i in pending if i not in targets}
+        gate = asyncio.Semaphore(self.health.limit or max(1, len(pending)))
+
+        async def probe(endpoint, timeout):
+            async with gate:
+                return await self._probe_one(endpoint, timeout)
+
         pending = [i for i in pending if i in targets]
         probe_start = time.monotonic()
         timeout = self._probe_timeout or self._timeout
@@ -355,17 +372,31 @@ class QueryClient(QueryCache):
                             if fresh[host]:
                                 targets[i] = (fresh[host], port)
                             else:
+                                reasons[i] = "域名解析失败"
                                 targets.pop(i, None)
                     pending = [i for i in pending if i in targets]
             tasks = {
-                i: asyncio.create_task(self._probe_one(targets[i], timeout))
-                for i in pending
+                i: asyncio.create_task(probe(targets[i], timeout)) for i in pending
             }
             results = await self._until(tasks, deadline)
+            if attempt == 0 and self._current_request():
+                good = [
+                    v
+                    for v in results.values()
+                    if v is not None and not isinstance(v, Exception) and v.max_players
+                ]
+                self.health.adjust(
+                    len(results),
+                    len(results) - len(good),
+                    sum((s.ping or 0) >= timeout * 0.75 for s in good),
+                )
             attempted += len(results)
             incomplete += len(tasks) - len(results)
             pending = []
             for i, info in results.items():
+                if isinstance(info, Exception):
+                    reasons[i] = _failure_reason(info)
+                    info = None
                 if info is None or not info.max_players:
                     self._discard_stale(ip_list[i][0], targets[i][0])
                     if attempt + 1 == passes:
@@ -380,6 +411,12 @@ class QueryClient(QueryCache):
                 if want_players and info.player_count and info.max_players:
                     need_players.add(i)
 
+        if self._current_request():
+            for i in fresh_indices:
+                if i in resolved:
+                    self.health.record(ip_list[i], resolved[i][0])
+                else:
+                    self.health.record(ip_list[i], reason=reasons.get(i, "整组超时"))
         player_start = time.monotonic()
         requested = need_players.intersection(targets)
         tasks = {
@@ -421,8 +458,8 @@ class QueryClient(QueryCache):
         self,
         ip: Tuple[str, int],
         timeout: float,
-    ) -> Optional[a2s.SourceInfo]:
-        """单轮探测：拿不到 ainfo 就返回 None（由调用方决定是否重试）。"""
+    ) -> a2s.SourceInfo | Exception:
+        """保留每次探测失败原因，批次完成后只统计最终结果。"""
         ainfo_cm: contextlib.AbstractAsyncContextManager[Any] = (
             self._probe_sem
             if self._probe_sem is not None
@@ -430,13 +467,15 @@ class QueryClient(QueryCache):
         )
         async with ainfo_cm:
             try:
-                return await asyncio.wait_for(
-                    a2s.ainfo(ip, timeout=timeout, encoding="utf8"),
-                    timeout=timeout,
+                return _checked_info(
+                    await asyncio.wait_for(
+                        a2s.ainfo(ip, timeout=timeout, encoding="utf8"),
+                        timeout=timeout,
+                    ),
                 )
             except Exception as exc:
                 logger.debug(f"A2S 探测超时/失败 {ip}: {exc!r}")
-                return None
+                return exc
 
     async def _probe_players(self, ip: Tuple[str, int]) -> list[a2s.Player] | None:
         players_cm: contextlib.AbstractAsyncContextManager[Any] = (
@@ -576,12 +615,15 @@ class QueryClient(QueryCache):
                             )
                         log = logger.warning if report_error else logger.debug
                         log(f"A2S 单服超时/失败 {ip} {elapsed:.0f}ms: {exc!r}")
+                        if self._current_request():
+                            self.health.record(key, reason=_failure_reason(exc))
                         offline, empty = _offline_result(index)
                         if report_error and want_players:
                             offline.query_error = _failure_reason(exc)
                         return offline, empty
                 else:
                     if self._current_request():
+                        self.health.record(key, server)
                         self._neg_cache.pop(key, None)
                     cached = (deepcopy(server), None)
                     self._cache_put(key, cached)

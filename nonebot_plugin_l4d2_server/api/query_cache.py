@@ -8,6 +8,7 @@ from typing import Optional, Tuple
 import a2s
 
 from ..config import config
+from .health import Health
 
 
 class QueryCache:
@@ -28,6 +29,7 @@ class QueryCache:
         self._probe_timeout = float(config.l4_a2s_probe_timeout)
         self._probe_passes = int(config.l4_a2s_probe_passes)
         pn = int(config.l4_a2s_probe_concurrency)
+        self.health = Health(pn)
         self._probe_sem: asyncio.Semaphore | None = (
             asyncio.Semaphore(pn) if pn > 0 else None
         )
@@ -81,6 +83,7 @@ class QueryCache:
     def clear_cache(self) -> None:
         """清空 A2S 结果缓存，下一次查询直接走 UDP（重载指令用）。"""
         self._generation += 1
+        self.health.snapshots.clear()
         self._cache.clear()
         self._neg_cache.clear()
         self._inflight.clear()

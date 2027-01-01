@@ -18,6 +18,7 @@ from ..registry import registry
 from ..render import render_server_card, render_server_list
 from ..render.server_card import render_simple_list
 from . import blocklist
+from .maps import map_label
 from .query_text import (
     _calc_stats,
     _format_summary,
@@ -63,6 +64,7 @@ async def query_group_servers(
     # Pad missing entries with empty SourceInfo for stable indexing.
     out: List[OutServer] = []
     for (server, players), srv in zip(results, servers):
+        server.map_name = map_label(server.map_name)
         name = display_name(server.server_name)
         # 不在线的服名字是占位的「服务器无响应」，不参与屏蔽 / 打码，照常进不在线列表
         if server.max_players != 0:
@@ -209,11 +211,32 @@ async def numbered_reply(
     return msg, None
 
 
+def recommend(rows):
+    """Pick up to three unlocked rooms, preferring distinct maps."""
+
+    def rank(row):
+        srv = row["server"]
+        latency = srv.ping if srv.ping is not None else 0.5
+        return abs(srv.player_count / srv.max_players - 0.65) + min(latency, 1)
+
+    ranked = sorted((r for r in rows if not r["server"].password_protected), key=rank)
+    selected, repeats, seen = [], [], set()
+    for row in ranked:
+        name = row["server"].map_name
+        (repeats if name in seen else selected).append(row)
+        seen.add(name)
+    return (selected + repeats)[:3]
+
+
+GROUP_MODES = {"空": "空服", "缺": "有人且未满", "推荐": "推荐加入"}
+
+
 async def iter_group_output(
     command: str,
     *,
     is_img: bool = True,
     show_all: bool = False,
+    mode: str = "",
 ) -> AsyncIterator[bytes | str]:
     """组查询输出，逐条产出（一页一张图 / 一段一条文字），调用方逐条发送。
 
@@ -271,7 +294,26 @@ async def iter_group_output(
         f"{s['command']}{s['id_']}" for s in out_servers if s["server"].max_players == 0
     ]
     counts = f"{stamp}在线 {len(online)}/{len(out_servers)} 台"
-    if show_all:
+    active.sort(key=lambda r: r["server"].player_count >= r["server"].max_players)
+    cards = online if show_all else active
+    if mode in GROUP_MODES:
+        if mode == "空":
+            cards = [r for r in online if not r["server"].player_count]
+        else:
+            cards = [
+                r for r in active if r["server"].player_count < r["server"].max_players
+            ]
+        if mode == "推荐":
+            if stamp:
+                yield f"{command} 暂无实时数据，稍后再试"
+                return
+            cards = recommend(cards)
+        if not cards:
+            yield f"{command} 暂无符合「{GROUP_MODES[mode]}」的服务器（{counts}）"
+            return
+        heading = f"{command} · {GROUP_MODES[mode]} {len(cards)} 台 ({counts})"
+        hint = f"发送「{command}{cards[0]['id_']}」查看玩家和时长"
+    elif show_all:
         heading = f"已加载服务器 {command} ({counts})"
         hint = ""
     elif active:
@@ -286,13 +328,12 @@ async def iter_group_output(
             f"[l4] {command} 组查询：{len(out_servers)} 服 / "
             f"A2S {a2s_ms:.0f}ms（仅文字模式）",
         )
-        listed = out_servers if show_all else active
+        listed = out_servers if show_all else cards
         lines = [heading, *([hint] if hint else []), *map(_server_line, listed)]
         for chunk in split_message(lines):
             yield chunk
         return
 
-    cards = online if show_all else active
     # 按服务器数硬阈值跳走图片（光 server 可设 ``L4_IMAGE_MAX_SERVERS``
     # 避免一次渲染太多卡片）。超过阈值时直接发简短提示，不出文字汇总——
     # 用户场景就是看图，文字堆没意义。
@@ -325,7 +366,9 @@ async def iter_group_output(
         title = heading + (f" · 第 {no}/{len(pages)} 页" if len(pages) > 1 else "")
         page_label = f"   /   第 {no}/{len(pages)} 页" if len(pages) > 1 else ""
         caption = (
-            f"{command} · 全部服务器" if show_all else f"{command} · 有人游玩",
+            f"{command} · 全部服务器"
+            if show_all
+            else f"{command} · {GROUP_MODES.get(mode, '有人游玩')}",
             f"{counts}   /   有人 {len(active)} 台{page_label}",
         )
         page_offline = offline_ids if show_all and no == len(pages) else []
@@ -375,11 +418,22 @@ async def _render_single(
     if not info:
         return MsgSm.server_outtime
     if info[0][0].max_players == 0:
-        return getattr(info[0][0], "query_error", MsgSm.server_outtime)
+        reason = getattr(info[0][0], "query_error", MsgSm.server_outtime)
+        snapshot = L4API.health.snapshots.get((host, port))
+        if snapshot and config.l4_stale_ttl:
+            timestamp, name, map_name, count, cap = snapshot
+            age = time.monotonic() - timestamp
+            if age <= config.l4_stale_ttl and not blocklist.is_blocked(name):
+                return (
+                    f"{reason}\n【{int(age)} 秒前的快照，非实时】"
+                    f"{blocklist.mask(name)} · {map_label(map_name)} · {count}/{cap}"
+                )
+        return reason
     server, players = info[0]
     if blocklist.is_blocked(server.server_name):
         return MsgSm.server_blocked
     # A2S 结果是独立拷贝（缓存里另存一份），可以直接改名字打码
+    server.map_name = map_label(server.map_name)
     server.server_name = blocklist.mask(server.server_name)
     return await render_server_card(
         server,

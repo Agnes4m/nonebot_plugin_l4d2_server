@@ -2,20 +2,22 @@
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
 
-from nonebot.adapters import Message
+from nonebot.adapters import Bot, Event, Message
+from nonebot.log import logger
 from nonebot.params import CommandArg
 from nonebot.plugin import on_command
-from nonebot_plugin_alconna import File, UniMessage
+from nonebot_plugin_alconna import UniMessage
 from nonebot_plugin_waiter import prompt
 
 from ..config import config
-from ..messages import Wm
-from ..render.images import text2pic
+from ..messages import Wm, split_message
+from ..render.server_card import render_text_card
 from ..services import local_server as svc_local
+from ..services import map_upload
 from ..services.errors import (
     L4Error,
     L4InvalidInputError,
@@ -28,8 +30,6 @@ from ..services.workshop import (
 )
 
 if not config.l4_local:
-    from nonebot.log import logger
-
     logger.warning(
         "未填写本地服务器路径,如果想要使用本地服务器功能,请填写本地服务器路径",
     )
@@ -111,37 +111,40 @@ async def _() -> None:
         vpk_list = svc_local.list_vpks(config.l4_map_index)
         if not vpk_list:
             raise L4NotFoundError("未找到可用的VPK文件")
-        lines = "\n".join(f"{i + 1}、{name}" for i, name in enumerate(vpk_list))
-        img = await text2pic(f"服务器地图:\n{lines}")
+        lines = [f"{i + 1}、{name}" for i, name in enumerate(vpk_list)]
     except L4Error as exc:
         await _reply_error(exc)
         return
-    await UniMessage.image(raw=img).send()
+    await _send_maps(lines)
+
+
+async def _send_maps(lines: list[str]) -> None:
+    images = config.l4_image
+    chunks = (
+        part
+        for start in range(0, len(lines), 36)
+        for part in split_message(lines[start : start + 36], max_chars=1200)
+    )
+    for chunk in chunks:
+        if images:
+            try:
+                pic = await asyncio.to_thread(
+                    render_text_card, "服务器地图", chunk.splitlines(),
+                )
+                await asyncio.wait_for(UniMessage.image(raw=pic).send(), timeout=15)
+                continue
+            except Exception as exc:
+                logger.warning(f"[l4] 地图列表图片失败，改用文字 {type(exc).__name__}")
+                images = False
+        await UniMessage.text(chunk).send()
 
 
 @l4_map_upload.handle()
-async def _() -> None:
+async def _upload(bot: Bot, event: Event) -> None:
     try:
         _require_local_paths()
-        msg = await prompt("请发送地图文件或下载链接", timeout=120)
-        if msg is None:
-            raise L4InvalidInputError("操作已超时，已取消")
-
-        files = UniMessage.of(msg).get(File)
-        if files:
-            url = files[0].url
-            name = files[0].name
-        elif text := msg.extract_plain_text().strip():
-            if text.startswith(("http://", "https://")):
-                url, name = text, unquote(urlsplit(text).path.split("/")[-1])
-            else:
-                raise L4InvalidInputError("请输入有效的下载链接")
-        else:
-            raise L4InvalidInputError("请发送文件或下载链接")
-
-        if not name or not url:
-            raise L4InvalidInputError("无法读取文件名或下载地址，请改发直链")
         addons = _require_addons()
+        name, url = await map_upload.receive(bot, event)
     except L4Error as exc:
         await _reply_error(exc)
         return
@@ -153,10 +156,11 @@ async def _() -> None:
         await _reply_error(exc)
         return
     if new_files:
-        msg_lines = "解压成功,新增以下几个vpk文件\n" + "\n".join(
+        msg_lines = "安装完成，新增以下 VPK 文件\n" + "\n".join(
             f"{i + 1}、{n}" for i, n in enumerate(new_files)
         )
-        await UniMessage.text(msg_lines).finish()
+        for chunk in split_message(msg_lines.splitlines()):
+            await UniMessage.text(chunk).send()
     else:
         await UniMessage.text(
             "没有新增有效 VPK，已跳过同名文件",

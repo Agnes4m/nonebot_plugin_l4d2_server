@@ -418,3 +418,40 @@ async def test_help_pages(page, sample, tmp_path, monkeypatch):
 
     monkeypatch.setattr(guide, "_render", unavailable)
     assert await guide.build_help_image(page) == text
+
+
+async def test_issue44_group_upload(tmp_path, monkeypatch):
+    from nonebot.adapters.onebot.v11 import GroupUploadNoticeEvent
+
+    from nonebot_plugin_l4d2_server.services import map_upload
+
+    event = GroupUploadNoticeEvent(
+        time=1,
+        self_id=12,
+        post_type="notice",
+        notice_type="group_upload",
+        group_id=42,
+        user_id=9,
+        file={"name": "demo.vpk", "size": 8, "busid": 11, "id": "file"},
+    )
+    bot = SimpleNamespace(
+        call_api=AsyncMock(return_value={"url": "https://example.invalid/file"}),
+    )
+    assert map_upload.accepts(bot, event, bot, event)
+    for update in [{"group_id": 41}, {"user_id": 8}]:
+        assert not map_upload.accepts(bot, event, bot, event.model_copy(update=update))
+    assert not map_upload.accepts(bot, event, object(), event)
+    name, url = await map_upload.source(bot, event)
+    bot.call_api.assert_awaited_once_with(
+        "get_group_file_url", group_id=42, file_id="file", busid=11,
+    )
+
+    async def download(_url, path):
+        path.write_bytes(b"test vpk")
+
+    monkeypatch.setattr(maps, "stream_download", download)
+    assert await maps.download_and_extract(tmp_path, name, url) == ["demo.vpk"]
+    assert (tmp_path / "demo.vpk").read_bytes() == b"test vpk"
+    bot.call_api.return_value = {}
+    with pytest.raises(L4InvalidInputError, match="直链"):
+        await map_upload.source(bot, event)
