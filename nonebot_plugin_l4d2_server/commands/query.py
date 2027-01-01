@@ -110,7 +110,7 @@ async def _register_watch_if_offline(
     只在「查了单台、且这台确实不在线」时登记 —— 用户主动关心过才通知，
     不做全服订阅（那是 ``l4_favorite`` 的职责）。
     """
-    if msg != Sm.server_outtime:
+    if not isinstance(msg, str) or not msg.startswith(Sm.server_outtime):
         return
     if int(config.l4_watch_interval) <= 0:
         return
@@ -245,7 +245,7 @@ async def _all_servers_handler(args: Message = CommandArg()) -> None:
 
 async def _register_watch_for_ip(event: Event, ip: str, out: str | bytes) -> None:
     """``connect`` 指令查离线服务器时同样登记恢复提醒。"""
-    if out != Sm.server_outtime:
+    if not isinstance(out, str) or not out.startswith(Sm.server_outtime):
         return
     if int(config.l4_watch_interval) <= 0:
         return

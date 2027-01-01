@@ -9,6 +9,7 @@ from copy import deepcopy
 from typing import Any, List, Optional, Tuple
 
 import a2s
+from a2s.exceptions import BrokenMessageError
 from nonebot.log import logger
 
 from ..config import config
@@ -47,6 +48,18 @@ def _offline_result(index: int) -> Tuple[a2s.SourceInfo, list[a2s.Player]]:
     return server, []
 
 
+def _failure_reason(exc: Exception) -> str:
+    if isinstance(exc, socket.gaierror):
+        return "域名解析失败，请检查服务器地址"
+    if isinstance(exc, asyncio.TimeoutError):
+        return "服务器无响应（A2S 查询超时）"
+    if isinstance(exc, OSError):
+        return "服务器无响应（网络或端口不可达）"
+    if isinstance(exc, (BrokenMessageError, ValueError)):
+        return "服务器返回了无效的 A2S 数据"
+    return "查询异常，请检查插件日志"
+
+
 def _checked_info(info: a2s.SourceInfo | None) -> a2s.SourceInfo:
     if info is None or not info.max_players:
         raise ValueError("A2S 未返回有效的服务器容量")
@@ -69,9 +82,13 @@ class QueryClient(QueryCache):
         key = (tuple(ip_list), want_players, probe)
         task = self._inflight.get(key)
         if task is None or task.done():
-            task = asyncio.create_task(
-                self._fetch_batch(list(ip_list), want_players, probe),
-            )
+            token = self._request_generation.set(self._generation)
+            try:
+                task = asyncio.create_task(
+                    self._fetch_batch(list(ip_list), want_players, probe),
+                )
+            finally:
+                self._request_generation.reset(token)
             self._inflight[key] = task
 
             def done(completed: asyncio.Task) -> None:
@@ -93,7 +110,7 @@ class QueryClient(QueryCache):
 
         ``probe=True`` 走两轮快扫 + 负缓存（见 ``_a2s_batch_probe``），用于整组
         查询这类「大部分服在线、少数死服拖满超时」的场景；默认 ``False`` 保持
-        逐台一次性查询的旧行为，单服查询请勿开启。
+        单服交互最多三次，其他批量请求最多两次。
         """
         if not ip_list:
             return []
@@ -146,26 +163,65 @@ class QueryClient(QueryCache):
             for i, (info, players) in enumerate(results)
         ]
 
+    def _candidates(self, host: str) -> tuple[str, ...]:
+        entry = self._dns_history.get(host)
+        if entry and entry[0] > time.monotonic() and config.l4_dns_ttl:
+            return entry[1]
+        return ()
+
+    def _discard_stale(self, host: str, address: str) -> None:
+        if not self._current_request() or host in self._dns:
+            return
+        entry = self._dns_history.get(host)
+        if entry and address in entry[1]:
+            remaining = tuple(ip for ip in entry[1] if ip != address)
+            if remaining:
+                self._dns_history[host] = (entry[0], remaining)
+            else:
+                self._dns_history.pop(host, None)
+
     async def _resolve_host(self, host: str) -> str | None:
-        """Bound resolver wait independently of the A2S receive timeout."""
-        try:
-            rows = await asyncio.wait_for(
-                asyncio.get_running_loop().getaddrinfo(
-                    host,
-                    None,
-                    type=socket.SOCK_DGRAM,
-                ),
-                timeout=min(config.l4_dns_timeout, config.l4_group_timeout / 2),
-            )
-        except (OSError, asyncio.TimeoutError, UnicodeError) as exc:
-            logger.debug(f"[l4] DNS {host} 失败 {exc!r}")
-            return None
-        if not rows:
-            return None
-        address = next((r[4][0] for r in rows if r[0] == socket.AF_INET), rows[0][4][0])
-        if config.l4_dns_ttl:
-            self._dns[host] = (time.monotonic() + config.l4_dns_ttl, address)
-        return address
+        generation = self._generation
+        timeout = min(config.l4_dns_timeout, config.l4_group_timeout / 4)
+        for attempt in (1, 2):
+            try:
+                rows = await asyncio.wait_for(
+                    asyncio.get_running_loop().getaddrinfo(
+                        host,
+                        None,
+                        type=socket.SOCK_DGRAM,
+                    ),
+                    timeout=timeout,
+                )
+            except (OSError, asyncio.TimeoutError, UnicodeError) as exc:
+                logger.debug(f"[l4] DNS {host} 第 {attempt} 次失败 {exc!r}")
+                continue
+            if not rows:
+                continue
+            rows = sorted(rows, key=lambda row: row[0] != socket.AF_INET)
+            addresses = tuple(dict.fromkeys(row[4][0] for row in rows))
+            if (
+                config.l4_dns_ttl
+                and self._current_request()
+                and generation == self._generation
+            ):
+                now = time.monotonic()
+                self._dns[host] = (now + config.l4_dns_ttl, addresses[0])
+                self._dns_history[host] = (now + 86400, addresses)
+            return addresses[0]
+        return None
+
+    async def warm_dns(self, hosts: set[str]) -> None:
+        if not config.l4_dns_ttl:
+            return
+        self._sweep_cache_if_needed()
+        pending = set()
+        for host in hosts:
+            try:
+                ipaddress.ip_address(host)
+            except ValueError:
+                pending.add(host)
+        await asyncio.gather(*(self._resolve_host(host) for host in pending))
 
     async def _resolve_batch(self, hosts: set[str]) -> dict[str, str | None]:
         now = time.monotonic()
@@ -179,12 +235,16 @@ class QueryClient(QueryCache):
                 if cached and cached[0] > now:
                     addresses[host] = cached[1]
                 else:
+                    if cached and self._current_request():
+                        self._dns.pop(host, None)
                     missing.append(host)
             else:
                 addresses[host] = host
         if missing:
             values = await asyncio.gather(*(self._resolve_host(h) for h in missing))
-            addresses.update(zip(missing, values))
+            for host, value in zip(missing, values):
+                history = self._candidates(host)
+                addresses[host] = value or (history[0] if history else None)
         logger.info(
             f"[l4] DNS hosts={len(hosts)} lookups={len(missing)} failed={sum(v is None for v in addresses.values())} dns_ms={(time.monotonic() - now) * 1000:.0f}",
         )
@@ -220,12 +280,14 @@ class QueryClient(QueryCache):
         start = time.monotonic()
         deadline = start + config.l4_group_timeout
         resolved = {}
+        snapshots = {}
         pending = []
         cached_count = negative = 0
         for i, ip in enumerate(ip_list):
             key = self._cache_key(ip)
             cached = self._cache_get(key) if self._ttl > 0 else None
             if cached and cached[0].max_players:
+                snapshots[i] = cached
                 info, players = deepcopy(cached)
                 info.steam_id = i
                 resolved[i] = (info, players)
@@ -242,6 +304,9 @@ class QueryClient(QueryCache):
             if want_players and s.max_players and s.player_count and p is None
         }
         hosts = {ip_list[i][0] for i in [*pending, *need_players]}
+        prior_dns = {
+            h: self._dns[h] for h in hosts if h in self._dns and self._dns[h][0] > start
+        }
         addr = await self._resolve_batch(hosts) if hosts else {}
         targets = {
             i: (addr[ip_list[i][0]], ip_list[i][1])
@@ -251,12 +316,43 @@ class QueryClient(QueryCache):
         pending = [i for i in pending if i in targets]
         probe_start = time.monotonic()
         timeout = self._probe_timeout or self._timeout
-        passes = self._probe_passes if self._probe_timeout else 1
+        passes = min(2, self._probe_passes) if self._probe_timeout else 1
         attempted = 0
         incomplete = 0
         for attempt in range(passes):
             if not pending or time.monotonic() >= deadline:
                 break
+            if attempt and self._current_request():
+                refresh = set()
+                for i in pending:
+                    host, port = ip_list[i]
+                    other = next(
+                        (a for a in self._candidates(host) if a != targets[i][0]),
+                        None,
+                    )
+                    if other:
+                        targets[i] = (other, port)
+                    elif host in prior_dns:
+                        refresh.add(host)
+                for host in refresh:
+                    if self._dns.get(host) is prior_dns[host]:
+                        self._dns.pop(host, None)
+                if refresh:
+                    try:
+                        fresh = await asyncio.wait_for(
+                            self._resolve_batch(refresh),
+                            max(0, deadline - time.monotonic()),
+                        )
+                    except asyncio.TimeoutError:
+                        break
+                    for i in pending:
+                        host, port = ip_list[i]
+                        if host in fresh:
+                            if fresh[host]:
+                                targets[i] = (fresh[host], port)
+                            else:
+                                targets.pop(i, None)
+                    pending = [i for i in pending if i in targets]
             tasks = {
                 i: asyncio.create_task(self._probe_one(targets[i], timeout))
                 for i in pending
@@ -266,7 +362,8 @@ class QueryClient(QueryCache):
             incomplete += len(tasks) - len(results)
             pending = []
             for i, info in results.items():
-                if info is None:
+                if info is None or not info.max_players:
+                    self._discard_stale(ip_list[i][0], targets[i][0])
                     if attempt + 1 == passes:
                         self._neg_put(self._cache_key(ip_list[i]))
                     else:
@@ -274,7 +371,8 @@ class QueryClient(QueryCache):
                     continue
                 info.steam_id = i
                 resolved[i] = (info, None)
-                self._cache_put(self._cache_key(ip_list[i]), (deepcopy(info), None))
+                snapshots[i] = (deepcopy(info), None)
+                self._cache_put(self._cache_key(ip_list[i]), snapshots[i])
                 if want_players and info.player_count and info.max_players:
                     need_players.add(i)
 
@@ -294,7 +392,7 @@ class QueryClient(QueryCache):
             key = self._cache_key(ip_list[i])
             # Supplement the cache without extending the original status TTL.
             item = self._cache.get(key)
-            if item and item[1][0].player_count == info.player_count:
+            if item and item[1] is snapshots.get(i) and self._current_request():
                 self._cache[key] = (item[0], (item[1][0], deepcopy(players)))
         end = time.monotonic()
         self.last_batch = (
@@ -343,37 +441,89 @@ class QueryClient(QueryCache):
             else contextlib.AsyncExitStack()
         )
         async with players_cm:
-            with contextlib.suppress(Exception):
+            return await self._player_list(ip, 2)
+
+    async def _player_list(self, ip, attempts):
+        deadline = time.monotonic() + self._timeout
+        for left in range(attempts, 0, -1):
+            budget = (deadline - time.monotonic()) / left
+            if budget <= 0:
+                break
+            try:
                 return await asyncio.wait_for(
-                    a2s.aplayers(ip, timeout=self._timeout, encoding="utf8"),
-                    timeout=self._timeout,
+                    a2s.aplayers(ip, timeout=budget, encoding="utf8"),
+                    budget,
                 )
+            except (
+                asyncio.TimeoutError,
+                OSError,
+                BrokenMessageError,
+                ValueError,
+            ) as exc:
+                logger.debug(f"A2S 名单查询失败 {ip} 剩余 {left - 1} 次: {exc!r}")
+            except Exception as exc:
+                logger.warning(f"A2S 玩家名单异常 {ip}: {exc!r}")
+                break
         return None
 
-    async def _single_info(self, ip: tuple[str, int], *, retry: bool):
-        """Retry a dropped status request within the original timeout budget."""
-        started = time.monotonic()
-        first = min(self._probe_timeout, self._timeout / 2)
-        split = retry and first > 0 and self._probe_passes > 1
-        timeout = first if split else self._timeout
-        dns = self._dns.get(ip[0])
-        address = (dns[1], ip[1]) if dns and dns[0] > started else ip
+    async def _single_info(self, ip: tuple[str, int], *, attempts: int):
+        host, port = ip
         try:
-            return await asyncio.wait_for(
-                a2s.ainfo(address, timeout=timeout, encoding="utf8"),
-                timeout,
-            )
-        except asyncio.TimeoutError:
-            remaining = self._timeout - (time.monotonic() - started)
-            if not split or remaining <= 0:
-                raise
-            logger.debug(f"A2S 单服首轮超时 {ip}，剩余 {remaining:.2f}s")
-            result = await asyncio.wait_for(
-                a2s.ainfo(ip, timeout=remaining, encoding="utf8"),
-                remaining,
-            )
-            logger.info(f"A2S 单服重试收到响应 {ip}")
-            return result
+            ipaddress.ip_address(host)
+        except ValueError:
+            resolved = (await self._resolve_batch({host}))[host]
+            if not resolved:
+                raise socket.gaierror("DNS lookup failed") from None
+            address = (resolved, port)
+        else:
+            address = ip
+        deadline = time.monotonic() + self._timeout
+        dns = self._dns.get(host)
+        choices = iter(a for a in self._candidates(host) if a != address[0])
+        for attempt in range(1, attempts + 1):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise asyncio.TimeoutError
+            budget = remaining / (attempts - attempt + 1)
+            if attempt == 1 and self._probe_timeout:
+                budget = min(self._probe_timeout, remaining / 2)
+            try:
+                result = _checked_info(
+                    await asyncio.wait_for(
+                        a2s.ainfo(address, timeout=budget, encoding="utf8"),
+                        budget,
+                    ),
+                )
+            except (
+                asyncio.TimeoutError,
+                OSError,
+                BrokenMessageError,
+                ValueError,
+            ) as exc:
+                self._discard_stale(host, address[0])
+                if attempt == attempts:
+                    raise
+                alternate = next(choices, None)
+                if alternate:
+                    address = (alternate, port)
+                elif dns is not None:
+                    if self._dns.get(host) is dns and self._current_request():
+                        self._dns.pop(host, None)
+                    address = ip
+                elif address != ip and config.l4_dns_ttl:
+                    raise
+                logger.debug(
+                    f"A2S {ip} 第 {attempt}/{attempts} 次失败 {type(exc).__name__}",
+                )
+                if not isinstance(exc, asyncio.TimeoutError):
+                    await asyncio.sleep(
+                        min(0.08, max(0, deadline - time.monotonic()) / 5),
+                    )
+            else:
+                if attempt > 1:
+                    logger.debug(f"A2S {ip} 第 {attempt}/{attempts} 次恢复")
+                return result, address
+        raise asyncio.TimeoutError
 
     async def _a2s_one(
         self,
@@ -403,14 +553,13 @@ class QueryClient(QueryCache):
         async with cm:
             # 排队期间可能已有整组查询或巡检填充状态。
             cached = self._cache_get(key) if self._ttl > 0 else None
+            address = None
             if cached is None:
                 started = time.monotonic()
                 try:
-                    server = _checked_info(
-                        await self._single_info(
-                            ip,
-                            retry=report_error and want_players,
-                        ),
+                    server, address = await self._single_info(
+                        ip,
+                        attempts=3 if report_error and want_players else 2,
                     )
                 except Exception as exc:
                     # 查询期间若收到了同服有效状态，优先复用。
@@ -423,9 +572,13 @@ class QueryClient(QueryCache):
                             )
                         log = logger.warning if report_error else logger.debug
                         log(f"A2S 单服超时/失败 {ip} {elapsed:.0f}ms: {exc!r}")
-                        return _offline_result(index)
+                        offline, empty = _offline_result(index)
+                        if report_error and want_players:
+                            offline.query_error = _failure_reason(exc)
+                        return offline, empty
                 else:
-                    self._neg_cache.pop(key, None)
+                    if self._current_request():
+                        self._neg_cache.pop(key, None)
                     cached = (deepcopy(server), None)
                     self._cache_put(key, cached)
 
@@ -433,15 +586,11 @@ class QueryClient(QueryCache):
             server.steam_id = index
             if want_players and server.player_count and players is None:
                 dns = self._dns.get(ip[0])
-                address = (dns[1], ip[1]) if dns and dns[0] > time.monotonic() else ip
-                try:
-                    players = await asyncio.wait_for(
-                        a2s.aplayers(address, timeout=self._timeout, encoding="utf8"),
-                        timeout=self._timeout,
-                    )
-                except Exception as exc:
-                    logger.debug(f"A2S 玩家名单查询失败 {ip}，保留服务器状态: {exc!r}")
-                else:
+                address = address or (
+                    (dns[1], ip[1]) if dns and dns[0] > time.monotonic() else ip
+                )
+                players = await self._player_list(address, 3 if report_error else 2)
+                if players is not None and self._current_request():
                     # 不延长状态有效期，也不覆盖并发查询取得的新状态。
                     item = self._cache.get(key)
                     if item and item[1] is cached:

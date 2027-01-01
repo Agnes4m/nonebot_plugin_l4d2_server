@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import datetime, timezone
 
 from nonebot.log import logger
 
 from .config import config
 
 JOBS = {
+    "l4_dns_warmup": "DNS 预解析",
     "l4_slot_check": "空位提醒",
     "l4_history_record": "历史记录",
     "l4_history_purge": "历史清理",
@@ -20,12 +22,37 @@ JOBS = {
 }
 
 
+async def warm_dns() -> None:
+    from .api import L4API
+    from .registry import registry
+
+    hosts = {
+        entry["host"]
+        for tag in registry.group_names
+        for entry in registry.get(tag) or []
+    }
+    await L4API.warm_dns(hosts)
+
+
 async def start_jobs() -> None:
     if not config.l4_enable:
         return
     from .services.favorite import init_favorite_scheduler
     from .services.history import purge_older_than
 
+    if config.l4_dns_ttl:
+        from nonebot_plugin_apscheduler import scheduler
+
+        scheduler.add_job(
+            warm_dns,
+            "interval",
+            seconds=300,
+            id="l4_dns_warmup",
+            next_run_time=datetime.now(timezone.utc),
+            max_instances=1,
+            coalesce=True,
+            replace_existing=True,
+        )
     await register_warmup()
     await init_favorite_scheduler()
     # 启动后台 A2S 历史记录任务 + 清过期记录

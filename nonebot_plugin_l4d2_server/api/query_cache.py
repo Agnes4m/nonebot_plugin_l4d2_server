@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from contextvars import ContextVar
 from typing import Optional, Tuple
 
 import a2s
@@ -39,9 +40,18 @@ class QueryCache:
         ] = {}
         # 负缓存：探测多轮仍连不上的服 -> 过期时刻。窗口内直接跳过，不再白等超时。
         self._dns: dict[str, tuple[float, str]] = {}
+        self._dns_history: dict[str, tuple[float, tuple[str, ...]]] = {}
+        self._generation = 0
+        self._request_generation: ContextVar[int | None] = ContextVar(
+            "a2s_generation",
+            default=None,
+        )
         self._inflight: dict[tuple, asyncio.Task] = {}
         self._neg_cache: dict[tuple[str, int], float] = {}
         self._last_sweep = time.monotonic()
+
+    def _current_request(self) -> bool:
+        return self._request_generation.get() in (None, self._generation)
 
     def _cache_key(self, ip: Tuple[str, int]) -> tuple[str, int]:
         return (str(ip[0]), int(ip[1]))
@@ -64,16 +74,18 @@ class QueryCache:
         key: tuple[str, int],
         value: tuple[a2s.SourceInfo, Optional[list[a2s.Player]]],
     ) -> None:
-        if self._ttl <= 0:
+        if self._ttl <= 0 or not self._current_request():
             return
         self._cache[key] = (time.monotonic() + self._ttl, value)
 
     def clear_cache(self) -> None:
         """清空 A2S 结果缓存，下一次查询直接走 UDP（重载指令用）。"""
+        self._generation += 1
         self._cache.clear()
         self._neg_cache.clear()
         self._inflight.clear()
         self._dns.clear()
+        self._dns_history.clear()
 
     def _neg_alive(self, key: tuple[str, int], now: float) -> bool:
         """该服是否还在负缓存窗口内（窗口内视为已知离线，直接跳过）。"""
@@ -86,7 +98,7 @@ class QueryCache:
         return True
 
     def _neg_put(self, key: tuple[str, int]) -> None:
-        if self._neg_ttl <= 0:
+        if self._neg_ttl <= 0 or not self._current_request():
             return
         self._neg_cache[key] = time.monotonic() + self._neg_ttl
 
@@ -95,6 +107,9 @@ class QueryCache:
         if now - self._last_sweep < self._CACHE_SWEEP_INTERVAL:
             return
         self._dns = {h: item for h, item in self._dns.items() if item[0] > now}
+        self._dns_history = {
+            h: item for h, item in self._dns_history.items() if item[0] > now
+        }
         self._last_sweep = now
         expired = [k for k, (exp, _) in self._cache.items() if exp < now]
         for k in expired:

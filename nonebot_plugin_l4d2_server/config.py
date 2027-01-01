@@ -41,10 +41,10 @@ class ConfigModel(BaseModel):
         default=1.5,
         gt=0,
         le=10,
-        description="同批域名解析最长等待秒数",
+        description="单次 DNS 解析超时秒数，失败最多再试一次",
     )
     l4_dns_ttl: int = Field(
-        default=120,
+        default=600,
         ge=0,
         le=3600,
         description="域名正缓存秒数，0 仅在批内合并",
@@ -90,7 +90,7 @@ class ConfigModel(BaseModel):
         ge=1,
         le=3,
         description="A2S 探测轮数；第 1 轮用 l4_a2s_probe_timeout 扫全部，"
-        "后续轮只重试失败的服。2 轮是墙钟与准确率的平衡点"
+        "只重试失败的服，最多两轮，旧配置 3 按 2 处理"
         "（67 台实测 2 轮 2.2 秒，单轮 1 秒会漏 1-8 台）",
     )
     l4_a2s_probe_concurrency: int = Field(

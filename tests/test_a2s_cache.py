@@ -306,7 +306,7 @@ def test_ainfo_failure_skips_aplayers():
         ),
     ):
         results = asyncio.run(api.a2s_info_batch(ips, want_players=True))
-        assert ainfo_mock.await_count == 1
+        assert ainfo_mock.await_count == 3
         assert aplayers_mock.await_count == 0, "ainfo 失败时不应再调 aplayers"
         assert results[0][0].max_players == 0
 
@@ -322,7 +322,7 @@ def test_single_failure_retries_and_clears_group_negative_cache():
         "ainfo",
         AsyncMock(side_effect=responses),
     ) as info:
-        for expected in (0, 0, 8, 8):
+        for expected in (0, 8, 8):
             result = asyncio.run(api.a2s_info_batch([ip], want_players=False))
             assert result[0][0].max_players == expected
         assert info.await_count == 3
@@ -616,7 +616,7 @@ async def test_group_status_survives_player_timeout(monkeypatch):
     monkeypatch.setattr(a2s, "aplayers", players)
     await api.a2s_info_batch([ip], probe=True, want_players=False)
     expiry = api._cache[ip][0]
-    for expected in ([], ["ok"], ["ok"]):
+    for expected in (["ok"], ["ok"], ["ok"]):
         result = await api.a2s_info_batch([ip])
         assert result[0][0].max_players == 8
         assert result[0][1] == expected
@@ -632,6 +632,7 @@ async def test_single_repeated_timeout_not_cached(monkeypatch):
         side_effect=[
             asyncio.TimeoutError(),
             asyncio.TimeoutError(),
+            asyncio.TimeoutError(),
             _make_source_info(),
         ],
     )
@@ -640,3 +641,151 @@ async def test_single_repeated_timeout_not_cached(monkeypatch):
     assert (await api.a2s_info_batch([ip]))[0][0].max_players == 0
     assert ip not in api._cache
     assert (await api.a2s_info_batch([ip]))[0][0].max_players == 8
+
+
+async def test_single_recovers_transient_errors(monkeypatch):
+    from a2s.exceptions import BrokenMessageError
+
+    ip = ("test.invalid", 27015)
+    bad = _make_source_info()
+    bad.max_players = 0
+    for failure in (ConnectionResetError(), BrokenMessageError("short"), bad, None):
+        api = _fresh_probe_api(timeout=1, probe_timeout=0.4, passes=2)
+        api._dns[ip[0]] = (time.monotonic() + 60, "192.0.2.1")
+        info = AsyncMock(side_effect=[failure, _make_source_info()])
+        players = AsyncMock(return_value=["ok"])
+        monkeypatch.setattr(a2s, "ainfo", info)
+        monkeypatch.setattr(a2s, "aplayers", players)
+        ((server, names),) = await api.a2s_info_batch([ip])
+        assert server.max_players == 8 and names == ["ok"]
+        assert info.await_count == 2
+        assert 0 < info.await_args.kwargs["timeout"] < 1
+        assert players.await_args.args[0] == ip
+        assert ip[0] not in api._dns
+
+
+async def test_interactive_third_attempt_and_group_limit(monkeypatch):
+    ip = ("192.0.2.1", 27015)
+    for probe, expected in ((False, 3), (True, 2)):
+        api = _fresh_probe_api(passes=3)
+        info = AsyncMock(
+            side_effect=[TimeoutError(), TimeoutError(), _make_source_info()],
+        )
+        monkeypatch.setattr(a2s, "ainfo", info)
+        monkeypatch.setattr(a2s, "aplayers", AsyncMock(return_value=[]))
+        result = await api.a2s_info_batch([ip], probe=probe)
+        assert info.await_count == expected
+        assert result[0][0].max_players == (0 if probe else 8)
+
+
+async def test_group_dns_refresh_once_for_shared_host(monkeypatch):
+    api = _fresh_probe_api(passes=2)
+    host = "game.invalid"
+    api._dns[host] = (time.monotonic() + 60, "192.0.2.1")
+    dns = AsyncMock(return_value="192.0.2.2")
+    monkeypatch.setattr(api, "_resolve_host", dns)
+
+    async def probe(addr, **_kwargs):
+        if addr[0] == "192.0.2.1":
+            raise TimeoutError
+        return _make_source_info()
+
+    monkeypatch.setattr(a2s, "ainfo", probe)
+    rows = await api.a2s_info_batch(
+        [(host, 27015), (host, 27016)],
+        want_players=False,
+        probe=True,
+    )
+    assert all(row[0].max_players == 8 for row in rows)
+    dns.assert_awaited_once_with(host)
+    assert not api._neg_cache
+
+
+async def test_old_players_cannot_replace_same_count(monkeypatch):
+    api = _fresh_api()
+    ip = ("192.0.2.1", 27015)
+
+    async def replace(*_args, **_kwargs):
+        api._cache_put(ip, (_make_source_info(), ["new"]))
+        return ["old"]
+
+    monkeypatch.setattr(a2s, "ainfo", AsyncMock(return_value=_make_source_info()))
+    monkeypatch.setattr(a2s, "aplayers", replace)
+    await api.a2s_info_batch([ip], probe=True)
+    assert api._cache_get(ip)[1] == ["new"]
+
+
+async def test_reload_blocks_inflight_writes(monkeypatch):
+    for probe in (False, True):
+        api = _fresh_api()
+        ip = ("192.0.2.1", 27015)
+
+        async def reload_now(*_args, api=api, **_kwargs):
+            api.clear_cache()
+            return _make_source_info()
+
+        monkeypatch.setattr(a2s, "ainfo", reload_now)
+        result = await api.a2s_info_batch([ip], want_players=False, probe=probe)
+        assert result[0][0].max_players == 8
+        assert api._cache_get(ip) is None
+
+
+async def test_player_failure_does_not_mark_offline(monkeypatch):
+    for probe, limit in ((False, 3), (True, 2)):
+        api = _fresh_api()
+        ip = ("192.0.2.1", 27015)
+        players = AsyncMock(side_effect=TimeoutError)
+        monkeypatch.setattr(a2s, "ainfo", AsyncMock(return_value=_make_source_info()))
+        monkeypatch.setattr(a2s, "aplayers", players)
+        result = await api.a2s_info_batch([ip], probe=probe)
+        assert players.await_count == limit
+        assert result[0][0].max_players == 8
+        assert api._cache_get(ip)[1] is None
+
+
+async def test_interactive_error_categories(monkeypatch):
+    import socket
+
+    for error, reason in (
+        (socket.gaierror(), "域名解析失败"),
+        (TimeoutError(), "服务器无响应"),
+        (ConnectionRefusedError(), "服务器无响应"),
+        (ValueError(), "服务器返回了无效"),
+    ):
+        api = _fresh_api(timeout=0.2)
+        monkeypatch.setattr(a2s, "ainfo", AsyncMock(side_effect=error))
+        rows = await api.a2s_info_batch([("192.0.2.1", 27015)])
+        assert rows[0][0].query_error.startswith(reason)
+
+
+async def test_dns_fallback_and_rotation(monkeypatch):
+    import socket
+
+    host = "game.invalid"
+    rows = [
+        (socket.AF_INET, 0, 0, "", (addr, 0)) for addr in ("192.0.2.1", "192.0.2.2")
+    ]
+    for probe in (False, True):
+        dns = AsyncMock(side_effect=[TimeoutError(), rows])
+        monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", dns)
+        api = _fresh_probe_api(passes=2)
+        await api.warm_dns({host, "192.0.2.1"})
+        assert dns.await_count == 2
+        info = AsyncMock(side_effect=[TimeoutError(), _make_source_info()])
+        players = AsyncMock(return_value=["ok"])
+        monkeypatch.setattr(a2s, "ainfo", info)
+        monkeypatch.setattr(a2s, "aplayers", players)
+        result = await api.a2s_info_batch([(host, 27015)], probe=probe)
+        assert result[0][1] == ["ok"]
+        assert [c.args[0][0] for c in info.await_args_list] == [
+            "192.0.2.1",
+            "192.0.2.2",
+        ]
+        assert players.await_args.args[0] == ("192.0.2.2", 27015)
+        api._dns.clear()
+        dns.side_effect = TimeoutError()
+        info.side_effect = TimeoutError()
+        await api.a2s_info_batch([(host, 27016)])
+        assert not api._candidates(host)
+        api._dns_history[host] = (time.monotonic() - 1, ("192.0.2.1",))
+        assert (await api._resolve_batch({host}))[host] is None

@@ -365,8 +365,10 @@ async def _render_single(
     draw_address: bool = True,
 ) -> bytes | str:
     info = await L4API.a2s_info_batch([(host, port)])
-    if not info or info[0][0].max_players == 0:
+    if not info:
         return MsgSm.server_outtime
+    if info[0][0].max_players == 0:
+        return getattr(info[0][0], "query_error", MsgSm.server_outtime)
     server, players = info[0]
     if blocklist.is_blocked(server.server_name):
         return MsgSm.server_blocked
@@ -403,4 +405,6 @@ def find_endpoint(command: str, server_id: str) -> Optional[Tuple[str, int]]:
 async def get_ip_server(ip: str) -> bytes | str:
     """Render a server by raw ``host:port``."""
     host, port = split_maohao(ip)
+    if not host or not 0 < port <= 65535:
+        return "地址格式错误，请使用 connect 主机:端口"
     return await _render_single(host, port, config.l4_image)

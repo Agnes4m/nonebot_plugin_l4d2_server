@@ -293,7 +293,8 @@ L4_A2S_CACHE_TTL=25              # 结果缓存秒；0=不缓存
 
 # 组查询快扫（/云 这类整组查询专用）
 L4_A2S_PROBE_TIMEOUT=1.0         # 首轮探测超时秒；0=关闭快扫，退回 L4_A2S_TIMEOUT
-L4_A2S_PROBE_PASSES=2            # 探测轮数，每轮只重试上轮失败的服（1~3）
+# connect 和编号查服最多请求 3 次，共用单服超时预算
+L4_A2S_PROBE_PASSES=2            # 组查最多两轮，只重试失败的服（旧值 3 按 2 处理）
 L4_A2S_PROBE_CONCURRENCY=16      # 探测阶段独立并发，不占用 L4_A2S_CONCURRENCY
 L4_A2S_NEGATIVE_TTL=20           # 连不上的服记住这么久并跳过；0=关闭
 
@@ -433,7 +434,7 @@ L4_BLOCK_KEYWORDS='["广告", "外挂|cheat"]'
 
 | 环境变量 | 默认值 | 说明 |
 |---|---|---|
-| `L4_DNS_TIMEOUT` / `L4_DNS_TTL` | 1.5 / 120 | 整组查询的解析超时和缓存秒数 |
+| `L4_DNS_TIMEOUT` / `L4_DNS_TTL` | 1.5 / 600 | DNS 单次超时和正缓存秒数。启动时及每 5 分钟按域名预解析，TTL 为 0 时关闭预热和历史地址缓存 |
 | `L4_GROUP_TIMEOUT` | 10 | 整组网络查询的总秒数 |
 | `L4_LIST_PLAYER_LIMIT` | 50 | 超过此规模时列表省略玩家名单 |
 | `L4_STALE_TTL` | 90 | 最近可用列表的保留秒数 |
