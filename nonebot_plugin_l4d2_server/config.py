@@ -41,7 +41,13 @@ class ConfigModel(BaseModel):
         default=1.5,
         gt=0,
         le=10,
-        description="单次 DNS 解析超时秒数，失败最多再试一次",
+        description="整组单次 DNS 解析超时秒数，失败最多再试一次",
+    )
+    l4_single_dns_timeout: float = Field(
+        default=6.0,
+        gt=0,
+        le=30,
+        description="单服和后台预解析每次等待系统解析的秒数，最多两次",
     )
     l4_dns_ttl: int = Field(
         default=600,

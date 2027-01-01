@@ -139,3 +139,24 @@ async def test_render_queue_budget(monkeypatch):
     monkeypatch.setattr(config, "l4_render_timeout", 0.04)
     async with lock:
         assert await asyncio.wait_for(server_list._screenshot("queued"), 1) is None
+
+
+async def test_slow_system_lookup_single_and_warmup(monkeypatch):
+    monkeypatch.setattr(config, "l4_dns_timeout", 0.01)
+    monkeypatch.setattr(config, "l4_group_timeout", 0.08)
+    monkeypatch.setattr(config, "l4_single_dns_timeout", 0.5)
+
+    async def slow(*args, **kwargs):
+        await asyncio.sleep(0.06)
+        return [(socket.AF_INET, 0, 0, "", ("192.0.2.5", 0))]
+
+    dns = AsyncMock(side_effect=slow)
+    monkeypatch.setattr(asyncio.get_running_loop(), "getaddrinfo", dns)
+    monkeypatch.setattr(l4d2.a2s, "ainfo", AsyncMock(return_value=info()))
+    monkeypatch.setattr(l4d2.a2s, "aplayers", AsyncMock(return_value=[]))
+    api = l4d2.L4D2Api()
+    await api.warm_dns({"warm.test"})
+    assert api._dns["warm.test"][1] == "192.0.2.5"
+    rows = await api.a2s_info_batch([("slow.test", 13002)])
+    assert rows[0][0].max_players == 8
+    assert dns.await_count == 2

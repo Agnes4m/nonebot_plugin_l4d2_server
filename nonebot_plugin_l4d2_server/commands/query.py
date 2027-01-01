@@ -182,12 +182,23 @@ async def _server_query_handler(
 
     logger.info(f"{Gm.outputing_group} {server_id}")
 
-    if isinstance(msg, bytes):
-        await UniMessage.image(raw=msg).send()
-        if connect:
-            await UniMessage.text(connect).send()
-    else:
-        await UniMessage.text(msg).send()
+    await _send_single(msg, connect)
+
+
+async def _send_single(msg: str | bytes, connect: str | None = None) -> bool:
+    parts = [msg]
+    if isinstance(msg, bytes) and connect:
+        parts.append(connect)
+    for index, part in enumerate(parts, 1):
+        out = UniMessage.image(raw=part) if isinstance(part, bytes) else UniMessage.text(part)
+        try:
+            await out.send()
+        except Exception as exc:
+            logger.warning(
+                f"[l4] 单服查询结果第 {index} 条发送失败，停止发送: {type(exc).__name__}",
+            )
+            return False
+    return True
 
 
 async def _send_group(command: str, *, show_all: bool = False) -> None:
@@ -273,11 +284,8 @@ async def _connect_handler(event: Event, args: Message = CommandArg()) -> None:
     ip = args.extract_plain_text()
     if ip:
         out = await server_query.get_ip_server(ip)
-        if isinstance(out, bytes):
-            await UniMessage.image(raw=out).send()
-        else:
-            await UniMessage.text(out).send()
-        await _register_watch_for_ip(event, ip, out)
+        if await _send_single(out):
+            await _register_watch_for_ip(event, ip, out)
 
 
 @l4_find_player.handle()

@@ -180,9 +180,13 @@ class QueryClient(QueryCache):
             else:
                 self._dns_history.pop(host, None)
 
-    async def _resolve_host(self, host: str) -> str | None:
+    async def _resolve_host(self, host: str, *, single: bool = False) -> str | None:
         generation = self._generation
-        timeout = min(config.l4_dns_timeout, config.l4_group_timeout / 4)
+        timeout = (
+            config.l4_single_dns_timeout
+            if single
+            else min(config.l4_dns_timeout, config.l4_group_timeout / 4)
+        )
         for attempt in (1, 2):
             try:
                 rows = await asyncio.wait_for(
@@ -221,9 +225,9 @@ class QueryClient(QueryCache):
                 ipaddress.ip_address(host)
             except ValueError:
                 pending.add(host)
-        await asyncio.gather(*(self._resolve_host(host) for host in pending))
+        await asyncio.gather(*(self._resolve_host(host, single=True) for host in pending))
 
-    async def _resolve_batch(self, hosts: set[str]) -> dict[str, str | None]:
+    async def _resolve_batch(self, hosts: set[str], *, single: bool = False) -> dict[str, str | None]:
         now = time.monotonic()
         addresses: dict[str, str | None] = {}
         missing = []
@@ -241,7 +245,7 @@ class QueryClient(QueryCache):
             else:
                 addresses[host] = host
         if missing:
-            values = await asyncio.gather(*(self._resolve_host(h) for h in missing))
+            values = await asyncio.gather(*(self._resolve_host(h, single=single) for h in missing))
             for host, value in zip(missing, values):
                 history = self._candidates(host)
                 addresses[host] = value or (history[0] if history else None)
@@ -471,7 +475,7 @@ class QueryClient(QueryCache):
         try:
             ipaddress.ip_address(host)
         except ValueError:
-            resolved = (await self._resolve_batch({host}))[host]
+            resolved = (await self._resolve_batch({host}, single=attempts == 3))[host]
             if not resolved:
                 raise socket.gaierror("DNS lookup failed") from None
             address = (resolved, port)

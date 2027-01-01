@@ -697,7 +697,7 @@ async def test_group_dns_refresh_once_for_shared_host(monkeypatch):
         probe=True,
     )
     assert all(row[0].max_players == 8 for row in rows)
-    dns.assert_awaited_once_with(host)
+    dns.assert_awaited_once_with(host, single=False)
     assert not api._neg_cache
 
 
